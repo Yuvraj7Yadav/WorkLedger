@@ -122,7 +122,7 @@ async function generateCertificatePdf(certData) {
                 issuedAt = new Date(),
                 signatoryName = "Institutional Academic & Placement Directorate",
                 signatoryDesignation = "Authorized University Signatory",
-                verificationUrl = `http://localhost:3000/verify-certificate/${certificateNumber}`
+                verificationUrl = `${(process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:3000").trim().replace(/\/+$/, "")}/verify-certificate/${certificateNumber}`
             } = certData;
 
             // Generate high-resolution QR code buffer

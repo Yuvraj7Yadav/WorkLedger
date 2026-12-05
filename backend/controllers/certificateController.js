@@ -370,7 +370,7 @@ async function issueCertificate(req, res) {
         const emp = agreement.employerId;
         const opp = eligibility.period?.opportunity || agreement.offerId?.opportunityId;
 
-        const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+        const frontendUrl = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
         const verificationUrl = `${frontendUrl}/verify-certificate/${certificateNumber}`;
 
         const metadata = {
@@ -630,7 +630,7 @@ async function resolveCertificateMetadata(certificate) {
         const totalHoursFromLogs = verifiedLogs.reduce((acc, log) => acc + (log.hours || 0), 0);
         const period = agreement ? await resolveAgreementPeriod(agreement, verifiedLogs) : { startDate: null, endDate: null };
 
-        const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+        const frontendUrl = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
         const verificationUrl = meta.verificationUrl || `${frontendUrl}/verify-certificate/${certificate.certificateNumber}`;
 
         let computedCredits = Number(meta.creditsEarned) || (approvedCredits?.credits || 0);

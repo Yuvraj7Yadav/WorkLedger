@@ -12,16 +12,32 @@ require('./models');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Fail fast in production if critical JWT configuration is missing
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.error('FATAL CONFIGURATION ERROR: JWT_SECRET environment variable must be set in production mode.');
+  process.exit(1);
+}
+
+// Trust Render / reverse proxy X-Forwarded-For headers for rate limiters and audit logging
+app.set('trust proxy', 1);
+
 // Connect to MongoDB
 connectDB();
 
 // Production CORS Configuration
-const allowedOrigins = [
+const configuredOrigins = [
   process.env.CLIENT_URL,
-  ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()) : []),
-  'http://localhost:3000',
-  'http://127.0.0.1:3000'
-].filter(Boolean);
+  process.env.FRONTEND_URL,
+  ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : [])
+]
+  .map((o) => (o || '').trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+const devLocalOrigins = process.env.NODE_ENV === 'production'
+  ? []
+  : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
+const allowedOrigins = Array.from(new Set([...configuredOrigins, ...devLocalOrigins]));
 
 const corsOptions = {
   origin: (origin, callback) => {
@@ -29,10 +45,13 @@ const corsOptions = {
     if (!origin || process.env.NODE_ENV !== 'production') {
       return callback(null, true);
     }
-    if (allowedOrigins.includes(origin)) {
+    const normalizedOrigin = origin.replace(/\/+$/, '');
+    if (allowedOrigins.includes(normalizedOrigin)) {
       return callback(null, true);
     }
-    return callback(new Error(`CORS policy violation: Origin '${origin}' is not permitted.`));
+    const corsError = new Error(`CORS policy violation: Origin '${origin}' is not permitted.`);
+    corsError.statusCode = 403;
+    return callback(corsError);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -40,7 +59,7 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.use(express.json()); // Parses incoming JSON requests
+app.use(express.json({ limit: '10mb' })); // Supports standard JSON & up to 5 MB base64 resume uploads
 
 // Health & Readiness Endpoints (Liveness/Readiness probes for cloud orchestrators)
 app.get('/api/health', (req, res) => {

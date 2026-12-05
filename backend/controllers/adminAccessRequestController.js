@@ -143,7 +143,7 @@ async function approveAccessRequest(req, res) {
         requestDoc.invitationExpiresAt = expiresAt;
         await requestDoc.save();
 
-        const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+        const frontendUrl = (process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:3000").trim().replace(/\/+$/, "");
         const invitationUrl = `${frontendUrl}/activate?token=${rawToken}`;
 
         // Send activation email

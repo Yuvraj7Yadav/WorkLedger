@@ -4,7 +4,7 @@
 function errorHandler(err, req, res, next) {
     console.error("Global Error Handler caught:", err);
 
-    let statusCode = res.statusCode !== 200 ? res.statusCode : 500;
+    let statusCode = err.statusCode || (res.statusCode !== 200 ? res.statusCode : 500);
     let message = err.message || "Internal Server Error";
 
     // Mongoose CastError (e.g. invalid ObjectId format)

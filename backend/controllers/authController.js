@@ -19,6 +19,16 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { getDemoConnection } = require("../config/demoDatabase");
 const { getDemoStudentModel } = require("../models/demo/DemoStudent");
 
+function getOtpHashSecret() {
+    if (!process.env.JWT_SECRET) {
+        if (process.env.NODE_ENV === "production") {
+            throw new Error("FATAL CONFIGURATION ERROR: JWT_SECRET environment variable must be configured in production.");
+        }
+        return "default_jwt_secret";
+    }
+    return process.env.JWT_SECRET;
+}
+
 function maskEmail(emailStr) {
     if (!emailStr || typeof emailStr !== "string") return "";
     const [local, domain] = emailStr.split("@");
@@ -293,7 +303,7 @@ async function initiateStudentVerification(req, res) {
 
         // Cryptographically secure 6-digit OTP
         const otp = crypto.randomInt(100000, 1000000).toString();
-        const jwtSecret = process.env.JWT_SECRET || "default_jwt_secret";
+        const jwtSecret = getOtpHashSecret();
         const otpHash = crypto.createHash("sha256").update(`${trimmed}:${otp}:${jwtSecret}`).digest("hex");
 
         const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
@@ -439,7 +449,7 @@ async function verifyStudentOtp(req, res) {
         // Increment attempts counter
         verificationRecord.attempts += 1;
 
-        const jwtSecret = process.env.JWT_SECRET || "default_jwt_secret";
+        const jwtSecret = getOtpHashSecret();
         const candidateHash = crypto.createHash("sha256").update(`${trimmedReg}:${trimmedOtp}:${jwtSecret}`).digest("hex");
 
         if (candidateHash !== verificationRecord.otpHash) {
