@@ -109,7 +109,6 @@ export function getRoleDashboardPath(role) {
  */
 export function isRouteAllowedForRole(pathname, role) {
   if (!pathname || !role) return false;
-  if (role === "ADMIN") return true;
 
   // Strip query params and hashes for prefix comparison
   const path = pathname.split("?")[0].split("#")[0];
@@ -122,6 +121,7 @@ export function isRouteAllowedForRole(pathname, role) {
     INTERNSHIP_COORDINATOR: ["/coordinator"],
     HOD: ["/admin"],
     DEAN: ["/admin"],
+    ADMIN: ["/admin"],
   };
 
   const allowedPrefixes = rolePrefixes[role] || [];

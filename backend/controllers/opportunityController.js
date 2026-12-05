@@ -3,6 +3,25 @@ const Opportunity = require("../models/Opportunity");
 const Employer = require("../models/Employer");
 const Application = require("../models/Application");
 
+const WORK_MODES = ["ON_SITE", "HYBRID", "REMOTE"];
+
+function resolveWorkMode(rawType, locationStr = "") {
+    if (rawType && WORK_MODES.includes(String(rawType).toUpperCase())) {
+        return String(rawType).toUpperCase();
+    }
+    const lower = String(locationStr || "").toLowerCase();
+    if (lower.includes("remote")) return "REMOTE";
+    if (lower.includes("hybrid")) return "HYBRID";
+    return "ON_SITE";
+}
+
+function withNormalizedWorkMode(opp) {
+    if (!opp) return opp;
+    const obj = typeof opp.toObject === "function" ? opp.toObject() : { ...opp };
+    obj.locationType = resolveWorkMode(obj.locationType, obj.location);
+    return obj;
+}
+
 /**
  * Helper to retrieve or provision an Employer document for an authenticated employer user
  * @param {object} user - Authenticated user document (role: EMPLOYER_ADMIN)
@@ -56,6 +75,7 @@ async function getOpportunities(req, res) {
             status,
             department,
             location,
+            locationType,
             minStipend,
             sortBy = "newest",
             limit = 50,
@@ -63,6 +83,7 @@ async function getOpportunities(req, res) {
         } = req.query;
 
         const filter = {};
+        const andClauses = [];
 
         // Status filter: Public and students default to 'OPEN' listings unless explicit
         if (status) {
@@ -79,26 +100,60 @@ async function getOpportunities(req, res) {
         // Text search across title, description, and skills
         if (search && search.trim()) {
             const regex = new RegExp(search.trim(), "i");
-            filter.$or = [
-                { title: regex },
-                { description: regex },
-                { skills: { $in: [regex] } }
-            ];
+            andClauses.push({
+                $or: [
+                    { title: regex },
+                    { description: regex },
+                    { skills: { $in: [regex] } }
+                ]
+            });
         }
 
         // Department eligibility filter
         if (department && department.trim()) {
             const deptRegex = new RegExp(department.trim(), "i");
-            filter.$or = filter.$or || [];
-            filter.$or.push(
-                { "eligibility.departments": { $in: [deptRegex] } },
-                { "eligibility.departments": { $size: 0 } } // Open to all departments
-            );
+            andClauses.push({
+                $or: [
+                    { "eligibility.departments": { $in: [deptRegex] } },
+                    { "eligibility.departments": { $size: 0 } } // Open to all departments
+                ]
+            });
         }
 
-        // Location filter
+        // Distinct work mode filter with backward compatibility for legacy records lacking locationType
+        if (locationType && WORK_MODES.includes(String(locationType).toUpperCase())) {
+            const normalizedMode = String(locationType).toUpperCase();
+            if (normalizedMode === "REMOTE") {
+                andClauses.push({
+                    $or: [
+                        { locationType: "REMOTE" },
+                        { locationType: null, location: /remote/i }
+                    ]
+                });
+            } else if (normalizedMode === "HYBRID") {
+                andClauses.push({
+                    $or: [
+                        { locationType: "HYBRID" },
+                        { locationType: null, location: /hybrid/i }
+                    ]
+                });
+            } else if (normalizedMode === "ON_SITE") {
+                andClauses.push({
+                    $or: [
+                        { locationType: "ON_SITE" },
+                        { locationType: null, location: /^(?!.*remote)(?!.*hybrid).*$/i }
+                    ]
+                });
+            }
+        }
+
+        // Location string filter
         if (location && location.trim()) {
             filter.location = new RegExp(location.trim(), "i");
+        }
+
+        if (andClauses.length > 0) {
+            filter.$and = andClauses;
         }
 
         // Minimum stipend filter
@@ -135,7 +190,7 @@ async function getOpportunities(req, res) {
             total,
             page: Number(page),
             pages: Math.ceil(total / limitNum) || 1,
-            opportunities
+            opportunities: opportunities.map(withNormalizedWorkMode)
         });
     } catch (error) {
         console.error("getOpportunities error:", error);
@@ -193,7 +248,20 @@ async function getOpportunityStats(req, res) {
  */
 async function getEmployerOpportunities(req, res) {
     try {
-        const employer = await getOrCreateEmployerForUser(req.user);
+        let employer = null;
+        if (req.user.role === "EMPLOYER_ADMIN") {
+            employer = await getOrCreateEmployerForUser(req.user);
+        } else {
+            employer = await Employer.findOne({ primaryAdminId: req.user._id });
+        }
+
+        if (!employer) {
+            return res.status(200).json({
+                success: true,
+                count: 0,
+                opportunities: []
+            });
+        }
 
         const opportunities = await Opportunity.find({ employerId: employer._id })
             .sort({ createdAt: -1 })
@@ -212,7 +280,7 @@ async function getEmployerOpportunities(req, res) {
         });
 
         const enriched = opportunities.map(opp => ({
-            ...opp,
+            ...withNormalizedWorkMode(opp),
             applicantCount: countMap[opp._id.toString()] || 0,
             employer: {
                 organisationName: employer.organisationName,
@@ -280,7 +348,7 @@ async function getOpportunityById(req, res) {
 
         return res.status(200).json({
             success: true,
-            opportunity,
+            opportunity: withNormalizedWorkMode(opportunity),
             userApplication
         });
     } catch (error) {
@@ -402,6 +470,8 @@ async function createOpportunity(req, res) {
         const resolvedStartDate = startDate ? new Date(startDate) : undefined;
         const resolvedEndDate = endDate ? new Date(endDate) : (applicationDeadline ? new Date(applicationDeadline) : undefined);
 
+        const resolvedWorkMode = resolveWorkMode(locationType, resolvedLocation);
+
         const newOpportunity = await Opportunity.create({
             employerId: employer._id,
             title: String(title).trim(),
@@ -409,6 +479,7 @@ async function createOpportunity(req, res) {
             type: ["INTERNSHIP", "APPRENTICESHIP"].includes(String(type).toUpperCase()) ? String(type).toUpperCase() : "INTERNSHIP",
             skills: skillsArr,
             eligibility: eligibilityObj,
+            locationType: resolvedWorkMode,
             location: resolvedLocation,
             duration: resolvedDuration,
             startDate: resolvedStartDate,
@@ -501,16 +572,18 @@ async function updateOpportunity(req, res) {
             };
         }
 
-        // Normalize location
+        // Normalize location & work mode
         if (req.body.location !== undefined || req.body.locationType !== undefined) {
             if (typeof req.body.location === "string" && req.body.location.trim()) {
                 opportunity.location = req.body.location.trim();
             } else if (typeof req.body.location === "object" && req.body.location !== null) {
                 const parts = [req.body.location.city, req.body.location.state].map(p => p ? String(p).trim() : "").filter(Boolean);
-                opportunity.location = parts.length > 0 ? parts.join(", ") : (req.body.locationType || "Remote");
+                const fallbackLabel = req.body.locationType === "REMOTE" ? "Remote" : (req.body.locationType === "HYBRID" ? "Hybrid" : "On-Site");
+                opportunity.location = parts.length > 0 ? parts.join(", ") : fallbackLabel;
             } else if (req.body.locationType) {
                 opportunity.location = req.body.locationType === "REMOTE" ? "Remote" : (req.body.locationType === "ON_SITE" ? "On-Site" : "Hybrid");
             }
+            opportunity.locationType = resolveWorkMode(req.body.locationType, opportunity.location);
         }
 
         // Normalize duration
@@ -535,7 +608,10 @@ async function updateOpportunity(req, res) {
         }
 
         if (req.body.startDate !== undefined) opportunity.startDate = req.body.startDate ? new Date(req.body.startDate) : undefined;
-        if (req.body.endDate !== undefined) opportunity.endDate = req.body.endDate ? new Date(req.body.endDate) : undefined;
+        if (req.body.endDate !== undefined || req.body.applicationDeadline !== undefined) {
+            const rawDeadline = req.body.endDate !== undefined ? req.body.endDate : req.body.applicationDeadline;
+            opportunity.endDate = rawDeadline ? new Date(rawDeadline) : undefined;
+        }
 
         if (req.body.status !== undefined) {
             const upStatus = String(req.body.status).toUpperCase();

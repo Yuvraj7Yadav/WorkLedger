@@ -74,6 +74,12 @@ const userSchema = new mongoose.Schema(
             trim: true
         },
 
+        employerId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Employer",
+            default: null
+        },
+
         isActive: {
             type: Boolean,
             default: true
@@ -164,7 +170,11 @@ userSchema.pre("validate", async function () {
 
     if (!this.uid) {
         const regNo = this.registrationNumber || this.universityId;
-        this.uid = await this.constructor.generateNextUid(this.role, this.role === "STUDENT" ? regNo : null);
+        if (this.role === "STUDENT" && regNo) {
+            this.uid = `STU-${String(regNo).trim().toUpperCase()}`;
+        } else if (mongoose.connection.readyState === 1) {
+            this.uid = await this.constructor.generateNextUid(this.role, null);
+        }
     }
 });
 

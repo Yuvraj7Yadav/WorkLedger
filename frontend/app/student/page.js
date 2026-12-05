@@ -8,6 +8,7 @@ import OpportunityCard from "../../components/opportunities/OpportunityCard";
 import OpportunityFilters from "../../components/opportunities/OpportunityFilters";
 import OpportunityDetailsModal from "../../components/opportunities/OpportunityDetailsModal";
 import ApplicationStatusBadge from "../../components/opportunities/ApplicationStatusBadge";
+import LocalCertificateQr, { resolveVerificationUrl } from "../../components/LocalCertificateQr";
 
 function subscribeHash(cb) {
   window.addEventListener("hashchange", cb);
@@ -112,6 +113,7 @@ export default function StudentDashboard() {
   // Credits state
   const [creditSummary, setCreditSummary] = useState(null);
   const [creditMappings, setCreditMappings] = useState([]);
+  const [selectedCreditAgreementId, setSelectedCreditAgreementId] = useState("");
   const [isClaimingCredit, setIsClaimingCredit] = useState(false);
 
   // Evaluations state
@@ -120,6 +122,8 @@ export default function StudentDashboard() {
   // Certificates state
   const [certificates, setCertificates] = useState([]);
   const [qrModal, setQrModal] = useState(null); // certificate object
+  const [qrCopied, setQrCopied] = useState(false);
+  const [academicRecord, setAcademicRecord] = useState(null);
 
   // Active modal
   const [selectedOpportunity, setSelectedOpportunity] = useState(null);
@@ -147,28 +151,12 @@ export default function StudentDashboard() {
           queryParams.set("type", filters.type);
         }
 
-        // Resolve Work Mode and City filters for backend location matching
-        const modeKeyword =
-          filters.locationType === "REMOTE"
-            ? "Remote"
-            : filters.locationType === "HYBRID"
-            ? "Hybrid"
-            : filters.locationType === "ON_SITE"
-            ? "On-Site"
-            : "";
-        const cityKeyword = filters.location ? filters.location.trim() : "";
-
-        let resolvedLocation = "";
-        if (cityKeyword && modeKeyword) {
-          resolvedLocation = `${cityKeyword}.*${modeKeyword}`;
-        } else if (cityKeyword) {
-          resolvedLocation = cityKeyword;
-        } else if (modeKeyword) {
-          resolvedLocation = modeKeyword;
+        // Pass distinct Work Mode (locationType) and optional City text filter separately
+        if (filters.locationType && filters.locationType !== "ALL") {
+          queryParams.set("locationType", filters.locationType);
         }
-
-        if (resolvedLocation) {
-          queryParams.set("location", resolvedLocation);
+        if (filters.location && filters.location.trim()) {
+          queryParams.set("location", filters.location.trim());
         }
 
         if (filters.sort) {
@@ -190,9 +178,9 @@ export default function StudentDashboard() {
             locationType: opp.locationType || (
               typeof opp.location === "string" && opp.location.toLowerCase().includes("remote")
                 ? "REMOTE"
-                : typeof opp.location === "string" && (opp.location.toLowerCase().includes("on-site") || opp.location.toLowerCase().includes("onsite"))
-                ? "ON_SITE"
-                : "HYBRID"
+                : typeof opp.location === "string" && opp.location.toLowerCase().includes("hybrid")
+                ? "HYBRID"
+                : "ON_SITE"
             )
           }));
           setOpportunities(normalizedOpps);
@@ -216,7 +204,7 @@ export default function StudentDashboard() {
     let isMounted = true;
     async function fetchInitialData() {
       try {
-        const [statsRes, appsRes, agreementsRes, hoursRes, creditsRes, evalsRes, mappingsRes, certsRes] = await Promise.all([
+        const [statsRes, appsRes, agreementsRes, hoursRes, creditsRes, evalsRes, mappingsRes, certsRes, meRes] = await Promise.all([
           api.get("/api/dashboard/stats").catch(() => null),
           api.get("/api/applications/my").catch(() => null),
           api.get("/api/agreements/my").catch(() => null),
@@ -224,11 +212,20 @@ export default function StudentDashboard() {
           api.get("/api/credits/my").catch(() => null),
           api.get("/api/evaluations/my").catch(() => null),
           api.get("/api/credits/mappings").catch(() => null),
-          api.get("/api/certificates/my-certificates").catch(() => null)
+          api.get("/api/certificates/my-certificates").catch(() => null),
+          api.get("/api/auth/me").catch(() => null)
         ]);
 
         if (isMounted) {
-          if (statsRes?.stats) setStats(statsRes.stats);
+          if (statsRes?.stats) {
+            setStats((prev) => ({
+              ...prev,
+              ...statsRes.stats,
+              verifiedHours: Number(statsRes.stats.verifiedHours ?? prev.verifiedHours) || 0,
+              totalLoggedHours: Number(statsRes.stats.totalLoggedHours ?? prev.totalLoggedHours) || 0,
+              creditsEarned: Number(statsRes.stats.creditsEarned ?? prev.creditsEarned) || 0,
+            }));
+          }
           if (appsRes?.applications) setApplications(appsRes.applications);
           if (agreementsRes?.agreements) {
             setAgreements(agreementsRes.agreements);
@@ -245,6 +242,7 @@ export default function StudentDashboard() {
           if (evalsRes?.evaluations) setEvaluations(evalsRes.evaluations);
           if (mappingsRes?.mappings) setCreditMappings(mappingsRes.mappings);
           if (certsRes?.certificates) setCertificates(certsRes.certificates);
+          if (meRes?.demoAcademicRecord) setAcademicRecord(meRes.demoAcademicRecord);
         }
       } catch (err) {
         console.error("Failed to load student data:", err);
@@ -271,7 +269,15 @@ export default function StudentDashboard() {
         api.get("/api/credits/mappings").catch(() => null)
       ]);
 
-      if (statsRes?.stats) setStats(statsRes.stats);
+      if (statsRes?.stats) {
+        setStats((prev) => ({
+          ...prev,
+          ...statsRes.stats,
+          verifiedHours: Number(statsRes.stats.verifiedHours ?? prev.verifiedHours) || 0,
+          totalLoggedHours: Number(statsRes.stats.totalLoggedHours ?? prev.totalLoggedHours) || 0,
+          creditsEarned: Number(statsRes.stats.creditsEarned ?? prev.creditsEarned) || 0,
+        }));
+      }
       if (appsRes?.applications) setApplications(appsRes.applications);
       if (agreementsRes?.agreements) {
         setAgreements(agreementsRes.agreements);
@@ -423,8 +429,21 @@ export default function StudentDashboard() {
     }
   };
 
+  const selectedCreditAgreement =
+    agreements.find((a) => a._id === selectedCreditAgreementId) ||
+    agreements.find((a) => a.status === "EXECUTED") ||
+    agreements[0] ||
+    null;
+
+  const creditAgreementVerifiedHours = selectedCreditAgreement
+    ? hourLogs
+        .filter((l) => (l.agreementId?._id || l.agreementId) === selectedCreditAgreement._id && l.status === "VERIFIED")
+        .reduce((sum, l) => sum + (Number(l.hours) || 0), 0)
+    : Number(stats.verifiedHours) || 0;
+
   const handleClaimCredit = async (mappingId) => {
-    if (!agreements[0]?._id) {
+    const targetAgreementId = selectedCreditAgreement?._id;
+    if (!targetAgreementId) {
       alert("An active tripartite agreement is required to claim NEP credits.");
       return;
     }
@@ -432,7 +451,7 @@ export default function StudentDashboard() {
     try {
       setIsClaimingCredit(true);
       await api.post("/api/credits/request", {
-        agreementId: agreements[0]._id,
+        agreementId: targetAgreementId,
         creditMappingId: mappingId,
         remarks: "Official NEP credit endorsement request submitted by student."
       });
@@ -591,24 +610,32 @@ export default function StudentDashboard() {
           <h1 className="text-2xl font-extrabold text-[var(--wl-text)]">
             Welcome back, {user?.name || "Student"}!
           </h1>
-          <p className="text-xs text-[var(--wl-text-muted)] mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {user?.uid && (
-              <span>
-                UID: <span className="text-[var(--wl-accent-text)] font-mono font-bold">{user.uid}</span>
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[var(--wl-text-muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <span>Registration No.:</span>
+              <span className="text-[var(--wl-text)] font-mono font-bold tracking-wide">
+                {user?.registrationNumber || user?.universityId || user?.studentId || "N/A"}
               </span>
-            )}
-            <span>
-              Registration No: <span className="text-[var(--wl-text)] font-mono font-semibold">{user?.registrationNumber || user?.universityId || user?.studentId || "N/A"}</span>
             </span>
-            {(user?.cgpa || user?.currentCgpa || user?.academicDetails?.cgpa) && (
-              <span>
-                CGPA: <span className="text-[var(--wl-accent-text)] font-mono font-bold">{user?.cgpa || user?.currentCgpa || user?.academicDetails?.cgpa}</span>
+            {(user?.cgpa ?? user?.currentCgpa ?? user?.academicDetails?.cgpa ?? academicRecord?.cgpa) !== undefined && (
+              <>
+                <span className="text-[var(--wl-border)] hidden sm:inline" aria-hidden="true">|</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>CGPA:</span>
+                  <span className="text-[var(--wl-accent-text)] font-mono font-bold">
+                    {user?.cgpa ?? user?.currentCgpa ?? user?.academicDetails?.cgpa ?? academicRecord?.cgpa}
+                  </span>
+                </span>
+              </>
+            )}
+            <span className="text-[var(--wl-border)] hidden sm:inline" aria-hidden="true">|</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span>Department:</span>
+              <span className="text-[var(--wl-text)] font-semibold">
+                {user?.department || "Computer Science & Engineering"}
               </span>
-            )}
-            <span>
-              Department: <span className="text-[var(--wl-text)] font-semibold">{user?.department || "Computer Science & Engineering"}</span>
             </span>
-          </p>
+          </div>
         </div>
         <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 shrink-0">
           <div className="px-3.5 py-2 rounded-xl bg-[var(--wl-recessed)] border border-teal-500/30 text-[var(--wl-accent-text)] text-xs font-semibold flex items-center gap-2 shadow-sm whitespace-nowrap">
@@ -712,8 +739,8 @@ export default function StudentDashboard() {
         </div>
       </div>
 
-      {/* Tripartite Agreements Sign-off Banner if pending */}
-      {agreements.length > 0 && agreements.some((a) => a.status === "PENDING_SIGNATURE") && (
+      {/* Tripartite Agreements Sign-off Banner if student's signature is pending */}
+      {agreements.length > 0 && agreements.some((a) => a.status === "PENDING_SIGNATURE" && a.signatures?.find((s) => s.signerRole === "STUDENT")?.status !== "SIGNED") && (
         <div id="agreement-banner" className="p-5 rounded-2xl bg-[var(--wl-surface)] border border-[#FF7900]/50 shadow-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 scroll-mt-20">
           <div>
             <span className="text-xs font-bold text-[var(--wl-accent-text)] uppercase tracking-wider bg-[#FF7900]/12 px-2.5 py-0.5 rounded-full border border-[#FF7900]/40">Action Required</span>
@@ -723,7 +750,7 @@ export default function StudentDashboard() {
             </p>
           </div>
           {agreements
-            .filter((a) => a.status === "PENDING_SIGNATURE")
+            .filter((a) => a.status === "PENDING_SIGNATURE" && a.signatures?.find((s) => s.signerRole === "STUDENT")?.status !== "SIGNED")
             .map((agr) => (
               <button
                 key={agr._id}
@@ -1176,9 +1203,23 @@ export default function StudentDashboard() {
               Conversion of verified industrial training hours into university course credits
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {agreements.length > 1 && (
+              <select
+                aria-label="Select internship agreement for credit claim"
+                value={selectedCreditAgreement?._id || ""}
+                onChange={(e) => setSelectedCreditAgreementId(e.target.value)}
+                className="px-3 py-1.5 bg-[var(--wl-recessed)] border border-[var(--wl-border)] rounded-xl text-xs text-[var(--wl-text)] focus:outline-none focus:border-[#FF7900]"
+              >
+                {agreements.map((agr) => (
+                  <option key={agr._id} value={agr._id}>
+                    {agr.employerId?.organisationName || agr.employerId?.companyName || "Employer"} — {agr.offerId?.opportunityId?.title || "Placement"} ({agr.status})
+                  </option>
+                ))}
+              </select>
+            )}
             <span className="text-xs font-mono text-[var(--wl-text-secondary)] bg-[var(--wl-recessed)] px-3.5 py-1.5 rounded-xl border border-[var(--wl-border)] shadow-sm">
-              Verified: <strong className="text-[var(--wl-accent-text)]">{stats.verifiedHours}h</strong> / Total Logged: <strong className="text-[#FF7900]">{stats.totalLoggedHours}h</strong>
+              Verified: <strong className="text-[var(--wl-accent-text)]">{creditAgreementVerifiedHours}h</strong> / Total Logged: <strong className="text-[#FF7900]">{stats.totalLoggedHours}h</strong>
             </span>
             <span className="text-xs font-bold px-3 py-1.5 bg-[#FF7900]/12 text-[var(--wl-accent-text)] border border-[#FF7900]/40 rounded-xl shadow-sm">
               {stats.creditsEarned} Credits Awarded
@@ -1222,14 +1263,17 @@ export default function StudentDashboard() {
               creditMappings.find((m) => m.minHours === t.minHours && m.credits === t.credits) ||
               creditMappings.find((m) => m.credits === t.credits);
             const mappingId = mapping?._id;
-            const existingClaim = creditSummary?.approvals?.find(
-              (a) =>
+            const existingClaim = creditSummary?.approvals?.find((a) => {
+              const claimAgreementId = a.agreementId?._id || a.agreementId;
+              const matchesAgreement = !selectedCreditAgreement?._id || claimAgreementId === selectedCreditAgreement._id;
+              const matchesMapping =
                 (mappingId && (a.creditMappingId?._id === mappingId || a.creditMappingId === mappingId)) ||
-                a.credits === t.credits
-            );
+                a.credits === t.credits;
+              return matchesAgreement && matchesMapping;
+            });
             const isApproved = existingClaim?.status === "APPROVED";
             const isPending = existingClaim?.status === "PENDING";
-            const isEligible = stats.verifiedHours >= t.minHours;
+            const isEligible = creditAgreementVerifiedHours >= t.minHours;
 
             return (
               <div key={t.tier} className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] hover:border-[#FF7900]/40 rounded-xl p-4.5 flex flex-col justify-between shadow-md transition-all">
@@ -1255,13 +1299,13 @@ export default function StudentDashboard() {
                   <div className="flex justify-between text-[11px] text-[var(--wl-text-muted)] mb-1.5 font-medium">
                     <span>Progress</span>
                     <span className={isEligible ? "text-[var(--wl-accent-text)] font-bold" : "text-[var(--wl-text-secondary)]"}>
-                      {Math.min(stats.verifiedHours, t.minHours)} / {t.minHours}h
+                      {Math.min(creditAgreementVerifiedHours, t.minHours)} / {t.minHours}h
                     </span>
                   </div>
                   <div className="w-full h-2 bg-[var(--wl-surface)] rounded-full overflow-hidden mb-3 border border-[var(--wl-border)]">
                     <div
                       className={`h-full transition-all duration-300 ${isEligible ? "bg-emerald-500" : "bg-[#FF7900]"}`}
-                      style={{ width: `${Math.min(100, Math.round((stats.verifiedHours / t.minHours) * 100))}%` }}
+                      style={{ width: `${Math.min(100, Math.round((creditAgreementVerifiedHours / t.minHours) * 100))}%` }}
                     />
                   </div>
 
@@ -1399,8 +1443,13 @@ export default function StudentDashboard() {
             <h2 className="text-lg font-bold text-[var(--wl-text)] flex items-center gap-2">
               <span>My Official Certificates</span>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FF7900]/12 text-[var(--wl-accent-text)] border border-[#FF7900]/40">
-                {certificates.length} Issued
+                {certificates.filter((c) => c.status === "ISSUED").length} Issued
               </span>
+              {certificates.some((c) => c.status === "REVOKED") && (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-500 border border-red-500/30">
+                  {certificates.filter((c) => c.status === "REVOKED").length} Revoked
+                </span>
+              )}
             </h2>
             <p className="text-xs text-[var(--wl-text-muted)] mt-0.5">
               Verified certificates of internship completion with digital verification QR codes
@@ -1424,17 +1473,28 @@ export default function StudentDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {certificates.map((cert) => {
               const meta = cert.metadata || {};
+              const isRevoked = cert.status === "REVOKED";
               return (
                 <div
                   key={cert._id}
-                  className="p-5 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] hover:border-[#FF7900]/50 transition-all flex flex-col justify-between shadow-lg"
+                  className={`p-5 rounded-xl bg-[var(--wl-recessed)] border transition-all flex flex-col justify-between shadow-lg ${
+                    isRevoked
+                      ? "border-red-500/40 opacity-90"
+                      : "border-[var(--wl-border)] hover:border-[#FF7900]/50"
+                  }`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <span className="font-mono text-xs font-bold text-[var(--wl-accent-text)] bg-[var(--wl-surface)] px-2.5 py-1 rounded-lg border border-[var(--wl-border)]">
                         {cert.certificateNumber}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                          isRevoked
+                            ? "bg-red-500/15 text-red-500 border-red-500/30"
+                            : "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
+                        }`}
+                      >
                         {cert.status}
                       </span>
                     </div>
@@ -1445,6 +1505,19 @@ export default function StudentDashboard() {
                     <p className="text-xs text-[var(--wl-accent-text)] font-medium">
                       {meta.employerName || "Industry Partner"}
                     </p>
+                    {(meta.startDate || meta.endDate) && (
+                      <p className="text-[11px] text-[var(--wl-text-muted)] mt-1">
+                        Period:{" "}
+                        <span className="text-[var(--wl-text-secondary)]">
+                          {meta.startDate
+                            ? new Date(meta.startDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+                            : "N/A"}
+                          {meta.endDate
+                            ? ` to ${new Date(meta.endDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`
+                            : ""}
+                        </span>
+                      </p>
+                    )}
 
                     <div className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-[var(--wl-border)] text-center">
                       <div>
@@ -1457,45 +1530,103 @@ export default function StudentDashboard() {
                       </div>
                       <div>
                         <span className="text-[10px] uppercase text-[var(--wl-text-muted)] block">Rating</span>
-                        <span className="text-sm font-bold text-[var(--wl-accent-text)]">{meta.evaluationScore > 0 ? `${meta.evaluationScore}/100` : "Pass"}</span>
+                        <span className="text-sm font-bold text-[var(--wl-accent-text)]">{meta.evaluationScore > 0 ? `${meta.evaluationScore}/100` : "Evaluated"}</span>
                       </div>
                     </div>
 
                     <p className="text-[11px] text-[var(--wl-text-muted)] mt-3">
-                      Issued On: <span className="text-[var(--wl-text-secondary)] font-medium">{new Date(cert.issuedAt || cert.createdAt).toLocaleDateString()}</span>
+                      Issued On:{" "}
+                      <span className="text-[var(--wl-text-secondary)] font-medium">
+                        {new Date(cert.issuedAt || cert.createdAt).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "long",
+                          year: "numeric"
+                        })}
+                      </span>
                     </p>
+                    {meta.signatoryName && (
+                      <p className="text-[11px] text-[var(--wl-text-muted)] mt-0.5">
+                        Authorized By:{" "}
+                        <span className="text-[var(--wl-text-secondary)] font-medium">{meta.signatoryName}</span>
+                        {meta.signatoryDesignation ? ` (${meta.signatoryDesignation})` : ""}
+                      </p>
+                    )}
+
+                    {isRevoked && (
+                      <div className="mt-3 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-[11px] text-red-400">
+                        <p className="font-bold uppercase tracking-wider text-red-500 mb-0.5">
+                          Credential Revoked
+                        </p>
+                        {cert.revokedAt && (
+                          <p>
+                            Revoked On:{" "}
+                            <span className="font-medium text-[var(--wl-text)]">
+                              {new Date(cert.revokedAt).toLocaleDateString("en-GB", {
+                                day: "numeric",
+                                month: "long",
+                                year: "numeric"
+                              })}
+                            </span>
+                          </p>
+                        )}
+                        {cert.revocationReason && (
+                          <p className="mt-0.5">
+                            Reason: <span className="text-[var(--wl-text-secondary)]">{cert.revocationReason}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-[var(--wl-border)]">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadCertificate(cert.certificateNumber)}
-                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#FF7900] hover:bg-[#FF7900]/90 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-lg"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                      </svg>
-                      Download PDF
-                    </button>
+                  {isRevoked ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 mt-4 pt-3 border-t border-[var(--wl-border)]">
+                      <span className="text-[11px] font-semibold text-red-500">
+                        Revoked certificates cannot be downloaded or presented as active.
+                      </span>
+                      <a
+                        href={`/verify-certificate/${cert.certificateNumber}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-[var(--wl-surface)] border border-red-500/30 text-xs font-semibold text-red-400 hover:text-red-300 transition"
+                      >
+                        Registry Status ↗
+                      </a>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-[var(--wl-border)]">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCertificate(cert.certificateNumber)}
+                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#FF7900] hover:bg-[#FF7900]/90 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-lg"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                        </svg>
+                        Download PDF
+                      </button>
 
-                    <a
-                      href={`/verify-certificate/${cert.certificateNumber}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3 py-2.5 rounded-xl bg-[var(--wl-surface)] hover:bg-[var(--wl-surface-alt)] border border-teal-500/30 text-xs font-semibold text-[var(--wl-accent-text)] hover:text-[var(--wl-text)] transition"
-                    >
-                      Verify
-                    </a>
+                      <a
+                        href={`/verify-certificate/${cert.certificateNumber}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-2.5 rounded-xl bg-[var(--wl-surface)] hover:bg-[var(--wl-surface-alt)] border border-teal-500/30 text-xs font-semibold text-[var(--wl-accent-text)] hover:text-[var(--wl-text)] transition"
+                      >
+                        Verify
+                      </a>
 
-                    <button
-                      type="button"
-                      onClick={() => setQrModal(cert)}
-                      className="px-2.5 py-2.5 rounded-xl bg-[var(--wl-surface)] hover:bg-[var(--wl-surface-alt)] border border-[#FF7900]/30 text-[var(--wl-accent-text)] hover:text-[var(--wl-text)] transition text-xs font-medium"
-                      title="View QR Code Details"
-                    >
-                      QR Code
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQrCopied(false);
+                          setQrModal(cert);
+                        }}
+                        className="px-2.5 py-2.5 rounded-xl bg-[var(--wl-surface)] hover:bg-[var(--wl-surface-alt)] border border-[#FF7900]/30 text-[var(--wl-accent-text)] hover:text-[var(--wl-text)] transition text-xs font-medium"
+                        title="View QR Code Details"
+                      >
+                        QR Code
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1677,66 +1808,82 @@ export default function StudentDashboard() {
       )}
 
       {/* QR Code Verification Modal */}
-      {qrModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div className="relative w-full max-w-sm bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-2xl p-6 shadow-2xl text-center">
-            <button
-              type="button"
-              onClick={() => setQrModal(null)}
-              className="absolute top-4 right-4 text-[var(--wl-text-muted)] hover:text-[var(--wl-text)] transition"
-              aria-label="Close"
-            >
-              ✕
-            </button>
-
-            <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--wl-accent-text)] block mb-1">
-              DIGITAL VERIFICATION QR
-            </span>
-            <h3 className="text-base font-extrabold text-[var(--wl-text)] mb-1">
-              {qrModal.metadata?.internshipTitle || "Internship Certificate"}
-            </h3>
-            <p className="text-xs font-mono text-teal-500 mb-4">
-              {qrModal.certificateNumber}
-            </p>
-
-            {/* QR Code render container */}
-            <div className="p-4 bg-white rounded-xl inline-block shadow-inner mx-auto mb-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
-                  qrModal.metadata?.verificationUrl || `http://localhost:3000/verify-certificate/${qrModal.certificateNumber}`
-                )}`}
-                alt={`QR Code for ${qrModal.certificateNumber}`}
-                width={160}
-                height={160}
-                className="block mx-auto"
-              />
-            </div>
-
-            <p className="text-[11px] text-[var(--wl-text-muted)] mb-4">
-              Anyone scanning this code can instantly verify this credential on the WorkLedger public registry.
-            </p>
-
-            <div className="flex gap-2 justify-center">
-              <a
-                href={`/verify-certificate/${qrModal.certificateNumber}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-4 py-2.5 rounded-xl bg-[#FF7900] hover:bg-[#FF7900]/90 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-lg"
-              >
-                Open Verification Page ↗
-              </a>
+      {qrModal && (() => {
+        const qrVerificationUrl = resolveVerificationUrl(qrModal);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+            <div className="relative w-full max-w-sm bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-2xl p-6 shadow-2xl text-center">
               <button
                 type="button"
-                onClick={() => setQrModal(null)}
-                className="px-4 py-2.5 rounded-xl bg-[var(--wl-recessed)] hover:bg-[var(--wl-surface-alt)] border border-[var(--wl-border)] text-xs font-semibold text-[var(--wl-text-muted)] hover:text-[var(--wl-text)] transition"
+                onClick={() => {
+                  setQrModal(null);
+                  setQrCopied(false);
+                }}
+                className="absolute top-4 right-4 text-[var(--wl-text-muted)] hover:text-[var(--wl-text)] transition"
+                aria-label="Close"
               >
-                Close
+                ✕
               </button>
+
+              <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--wl-accent-text)] block mb-1">
+                DIGITAL VERIFICATION QR
+              </span>
+              <h3 className="text-base font-extrabold text-[var(--wl-text)] mb-1">
+                {qrModal.metadata?.internshipTitle || "Internship Certificate"}
+              </h3>
+              <p className="text-xs font-mono text-teal-500 mb-4">
+                {qrModal.certificateNumber}
+              </p>
+
+              {/* Local QR Code render container */}
+              <div className="p-4 bg-white rounded-xl inline-block shadow-inner mx-auto mb-4">
+                <LocalCertificateQr certificate={qrModal} size={160} />
+              </div>
+
+              <p className="text-[11px] text-[var(--wl-text-muted)] mb-4">
+                Anyone scanning this locally generated QR code can instantly verify this credential on the WorkLedger public registry.
+              </p>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator !== "undefined" && navigator.clipboard) {
+                      navigator.clipboard.writeText(qrVerificationUrl);
+                      setQrCopied(true);
+                      setTimeout(() => setQrCopied(false), 2500);
+                    }
+                  }}
+                  className="w-full px-4 py-2 rounded-xl bg-[var(--wl-recessed)] hover:bg-[var(--wl-surface-alt)] border border-[var(--wl-border)] text-xs font-semibold text-[var(--wl-text)] transition flex items-center justify-center gap-1.5"
+                >
+                  {qrCopied ? "Verification Link Copied!" : "Copy Verification Link"}
+                </button>
+
+                <div className="flex gap-2 justify-center">
+                  <a
+                    href={qrVerificationUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-[#FF7900] hover:bg-[#FF7900]/90 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-lg"
+                  >
+                    Open Verification Page ↗
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQrModal(null);
+                      setQrCopied(false);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-[var(--wl-recessed)] hover:bg-[var(--wl-surface-alt)] border border-[var(--wl-border)] text-xs font-semibold text-[var(--wl-text-muted)] hover:text-[var(--wl-text)] transition"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

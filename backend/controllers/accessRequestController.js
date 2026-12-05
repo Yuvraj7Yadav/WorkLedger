@@ -4,6 +4,12 @@ const StaffAccessRequest = require("../models/StaffAccessRequest");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function isValidPhone(phone) {
+    const trimmed = String(phone || "").trim();
+    const digits = trimmed.replace(/\D/g, "");
+    return /^[+\d\s()-]+$/.test(trimmed) && digits.length >= 7 && digits.length <= 15;
+}
+
 /**
  * POST /api/access-requests/employer
  * Public submission of organization access request
@@ -50,6 +56,13 @@ async function submitEmployerRequest(req, res) {
             return res.status(400).json({
                 success: false,
                 message: "Validation Error: Phone number is required for organization verification."
+            });
+        }
+
+        if (!isValidPhone(trimmedPhone)) {
+            return res.status(400).json({
+                success: false,
+                message: "Validation Error: Please provide a valid contact phone number (7 to 15 digits)."
             });
         }
 
@@ -113,8 +126,11 @@ async function submitStaffRequest(req, res) {
             institutionalEmail,
             requestedRole,
             department,
+            designation,
+            phone,
             employeeId,
-            reason
+            reason,
+            notes
         } = req.body;
 
         const trimmedName = (fullName || "").trim();
@@ -159,6 +175,14 @@ async function submitStaffRequest(req, res) {
             });
         }
 
+        const trimmedPhone = (phone || "").trim();
+        if (trimmedPhone && !isValidPhone(trimmedPhone)) {
+            return res.status(400).json({
+                success: false,
+                message: "Validation Error: Please provide a valid contact phone number (7 to 15 digits)."
+            });
+        }
+
         // Check if an active account already exists with this email
         const existingUser = await User.findOne({ email: trimmedEmail });
         if (existingUser) {
@@ -186,8 +210,10 @@ async function submitStaffRequest(req, res) {
             institutionalEmail: trimmedEmail,
             requestedRole: canonicalRole,
             department: trimmedDept,
+            designation: (designation || "").trim(),
+            phone: trimmedPhone,
             employeeId: (employeeId || "").trim(),
-            reason: (reason || "").trim(),
+            reason: (reason || notes || "").trim(),
             status: "PENDING"
         });
 

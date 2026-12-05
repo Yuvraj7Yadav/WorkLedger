@@ -62,7 +62,7 @@ async function runAllValidationTests() {
     // -------------------------------------------------------------------------
     // 1. Model Registration & Collection Names
     // -------------------------------------------------------------------------
-    console.log("\n[Suite 1] All 22 Models Loaded & Collection Mapping");
+    console.log("\n[Suite 1] All 26 Models Loaded & Collection Mapping");
 
     const expectedCollections = {
         User: "users",
@@ -86,11 +86,15 @@ async function runAllValidationTests() {
         Rubric: "rubrics",
         CreditApproval: "creditApprovals",
         InsuranceRecord: "insuranceRecords",
-        SafetyDeclaration: "safetyDeclarations"
+        SafetyDeclaration: "safetyDeclarations",
+        EmailVerification: "email_verifications",
+        EmployerAccessRequest: "employer_access_requests",
+        StaffAccessRequest: "staff_access_requests",
+        AccountInvitation: "account_invitations"
     };
 
-    runTest("All 22 models exported from models/index.js", () => {
-        assert.strictEqual(Object.keys(models).length, 22);
+    runTest("All 26 models exported from models/index.js", () => {
+        assert.strictEqual(Object.keys(models).length, 26);
     });
 
     for (const [modelName, expectedCollection] of Object.entries(expectedCollections)) {
@@ -287,24 +291,27 @@ async function runAllValidationTests() {
         assert.ok(caught?.errors?.address, "address must be required");
     });
 
-    await runAsyncTest("Opportunity: valid document passes, invalid status enum fails", async () => {
+    await runAsyncTest("Opportunity: valid document passes, invalid status and work mode fail", async () => {
         const opp = new Opportunity({
             employerId: dummyId1,
             title: "Frontend Developer Intern",
             description: "Work with React, Next.js, and TypeScript on modern web apps.",
             skills: ["React", "JavaScript", "CSS"],
+            locationType: "HYBRID",
             location: "Hybrid - Bangalore",
             duration: "6 Months"
         });
         const err = await opp.validate().catch(e => e);
         assert.ok(!err, `Validation should pass, got: ${err?.message}`);
         assert.strictEqual(opp.status, "DRAFT");
+        assert.strictEqual(opp.locationType, "HYBRID");
 
         const badOpp = new Opportunity({
             employerId: dummyId1,
             title: "Dev",
             description: "Valid desc",
-            status: "INVALID_STATUS"
+            status: "INVALID_STATUS",
+            locationType: "INVALID_MODE"
         });
         let caught = null;
         try {
@@ -313,6 +320,7 @@ async function runAllValidationTests() {
             caught = e;
         }
         assert.ok(caught?.errors?.status, "Invalid status enum must fail");
+        assert.ok(caught?.errors?.locationType, "Invalid locationType enum must fail");
     });
 
     await runAsyncTest("Application: valid document passes, missing refs fail", async () => {

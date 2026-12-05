@@ -46,6 +46,18 @@ const staffAccessRequestSchema = new mongoose.Schema(
             default: ""
         },
 
+        designation: {
+            type: String,
+            trim: true,
+            default: ""
+        },
+
+        phone: {
+            type: String,
+            trim: true,
+            default: ""
+        },
+
         employeeId: {
             type: String,
             trim: true,

@@ -386,7 +386,29 @@ async function updateApplicationStatus(req, res) {
         }
 
         const previousStatus = application.status;
-        application.status = status.toUpperCase();
+        const targetStatus = status.toUpperCase();
+
+        // Enforce valid application workflow transitions
+        const ALLOWED_TRANSITIONS = {
+            APPLIED: ["UNDER_REVIEW", "SHORTLISTED", "OFFERED", "SELECTED", "REJECTED", "WITHDRAWN"],
+            SUBMITTED: ["UNDER_REVIEW", "SHORTLISTED", "OFFERED", "SELECTED", "REJECTED", "WITHDRAWN"],
+            UNDER_REVIEW: ["SHORTLISTED", "OFFERED", "SELECTED", "REJECTED", "WITHDRAWN"],
+            SHORTLISTED: ["OFFERED", "SELECTED", "REJECTED", "WITHDRAWN"],
+            OFFERED: ["SELECTED", "ACCEPTED", "REJECTED", "WITHDRAWN"],
+            SELECTED: ["ACCEPTED", "REJECTED", "WITHDRAWN"],
+            ACCEPTED: [],
+            REJECTED: [],
+            WITHDRAWN: []
+        };
+        const allowedNext = ALLOWED_TRANSITIONS[previousStatus] || [];
+        if (targetStatus !== previousStatus && !allowedNext.includes(targetStatus)) {
+            return res.status(400).json({
+                success: false,
+                message: `Invalid application status transition from '${previousStatus}' to '${targetStatus}'.`
+            });
+        }
+
+        application.status = targetStatus;
         const effectiveNotes = reviewNotes !== undefined ? reviewNotes : feedback;
         if (effectiveNotes !== undefined) {
             application.reviewNotes = effectiveNotes ? String(effectiveNotes).trim() : "";
@@ -748,10 +770,10 @@ async function withdrawApplication(req, res) {
             });
         }
 
-        if (["ACCEPTED", "SELECTED"].includes(application.status)) {
+        if (["ACCEPTED", "SELECTED", "REJECTED", "WITHDRAWN"].includes(application.status)) {
             return res.status(400).json({
                 success: false,
-                message: `Application has already been '${application.status}' and cannot be withdrawn.`
+                message: `Application has status '${application.status}' and cannot be withdrawn.`
             });
         }
 

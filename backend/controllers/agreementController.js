@@ -5,6 +5,10 @@ const Offer = require("../models/Offer");
 const Employer = require("../models/Employer");
 const User = require("../models/User");
 const AuditEntry = require("../models/AuditEntry");
+const {
+    buildIndustrySupervisorAgreementQuery,
+    isIndustrySupervisorAuthorizedForAgreement
+} = require("../utils/supervisorScope");
 
 /**
  * POST /api/agreements
@@ -215,9 +219,12 @@ async function getAgreementById(req, res) {
         const isStudent = agreement.studentId?._id?.toString() === req.user._id.toString();
         const isFaculty = agreement.facultySupervisorId?._id?.toString() === req.user._id.toString();
         const isEmployer = agreement.employerId?.primaryAdminId?.toString() === req.user._id.toString();
+        const isIndustrySupervisor =
+            req.user.role === "INDUSTRY_SUPERVISOR" &&
+            isIndustrySupervisorAuthorizedForAgreement(req.user, agreement);
         const isElevated = ["INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN"].includes(req.user.role);
 
-        if (!isStudent && !isFaculty && !isEmployer && !isElevated) {
+        if (!isStudent && !isFaculty && !isEmployer && !isIndustrySupervisor && !isElevated) {
             return res.status(403).json({
                 success: false,
                 message: "Forbidden: You do not have permission to view this tripartite agreement."
@@ -254,6 +261,8 @@ async function getMyAgreements(req, res) {
             query.studentId = req.user._id;
         } else if (req.user.role === "FACULTY_SUPERVISOR") {
             query.facultySupervisorId = req.user._id;
+        } else if (req.user.role === "INDUSTRY_SUPERVISOR") {
+            query = buildIndustrySupervisorAgreementQuery(req.user);
         } else if (req.user.role === "EMPLOYER_ADMIN") {
             const employer = await Employer.findOne({ primaryAdminId: req.user._id });
             if (employer) {

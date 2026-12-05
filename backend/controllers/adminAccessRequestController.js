@@ -123,7 +123,10 @@ async function approveAccessRequest(req, res) {
                 fullName: recipientName,
                 name: recipientName,
                 companyName: isEmployer ? requestDoc.companyName : undefined,
+                website: isEmployer ? requestDoc.website : undefined,
+                description: isEmployer ? requestDoc.description : undefined,
                 department: isEmployer ? requestDoc.companyName : requestDoc.department,
+                designation: !isEmployer ? requestDoc.designation : undefined,
                 phone: requestDoc.phone,
                 employeeId: requestDoc.employeeId
             },

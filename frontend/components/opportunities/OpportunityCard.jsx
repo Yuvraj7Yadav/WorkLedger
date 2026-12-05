@@ -10,30 +10,40 @@ export default function OpportunityCard({
   isStudent = true
 }) {
   const employerName =
+    opportunity.employerId?.organisationName ||
     opportunity.employerId?.companyName ||
     opportunity.employerId?.name ||
     "Partner Employer";
 
+  const stipendPeriod = opportunity.stipend?.frequency || opportunity.stipend?.period;
   const stipendDisplay =
     opportunity.stipend?.amount > 0
       ? `₹${Number(opportunity.stipend.amount).toLocaleString("en-IN")}/${
-          opportunity.stipend.frequency === "LUMPSUM"
+          stipendPeriod === "LUMPSUM"
             ? "total"
-            : opportunity.stipend.frequency?.toLowerCase() || "month"
+            : stipendPeriod?.toLowerCase() || "month"
         }`
       : "Unpaid / Academic Credit";
 
-  const isExpired =
-    opportunity.applicationDeadline &&
-    new Date(opportunity.applicationDeadline) < new Date();
+  const rawDeadline = opportunity.applicationDeadline || opportunity.endDate;
+  const isExpired = rawDeadline && new Date(rawDeadline) < new Date();
 
-  const formattedDeadline = opportunity.applicationDeadline
-    ? new Date(opportunity.applicationDeadline).toLocaleDateString("en-IN", {
+  const formattedDeadline = rawDeadline
+    ? new Date(rawDeadline).toLocaleDateString("en-IN", {
         day: "numeric",
         month: "short",
         year: "numeric"
       })
     : "Open until filled";
+
+  const formattedLocation =
+    typeof opportunity.location === "string" && opportunity.location.trim()
+      ? opportunity.location.trim()
+      : opportunity.location?.city || "Flexible / Remote";
+
+  const formattedDuration = opportunity.durationWeeks
+    ? `${opportunity.durationWeeks} weeks`
+    : opportunity.duration || "Flexible";
 
   return (
     <div className="bg-[var(--wl-surface)] border border-[var(--wl-border)] hover:border-[#FF7900]/50 hover:bg-[var(--wl-surface-alt)] rounded-2xl p-6 transition-all duration-200 shadow-lg hover:shadow-[#FF7900]/10 flex flex-col justify-between group cursor-default">
@@ -101,13 +111,13 @@ export default function OpportunityCard({
           <div>
             <span className="text-[var(--wl-text-muted)] block text-[11px] uppercase font-semibold tracking-wider">Location</span>
             <span className="text-[var(--wl-text)] font-medium truncate block">
-              {opportunity.location?.city || "Flexible / Remote"}
+              {formattedLocation}
             </span>
           </div>
           <div>
             <span className="text-[var(--wl-text-muted)] block text-[11px] uppercase font-semibold tracking-wider">Duration</span>
             <span className="text-[var(--wl-text)] font-medium">
-              {opportunity.durationWeeks ? `${opportunity.durationWeeks} weeks` : "Flexible"}
+              {formattedDuration}
             </span>
           </div>
           <div>

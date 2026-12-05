@@ -1,10 +1,7 @@
 const mongoose = require("mongoose");
 const dns = require("dns");
 
-// Use reliable public DNS in local development to prevent querySrv ECONNREFUSED on restrictive Wi-Fi routers
-if (process.env.NODE_ENV !== "production") {
-    dns.setServers(["8.8.8.8", "1.1.1.1"]);
-}
+// Keep system DNS by default; fall back to public DNS only if local SRV resolution fails
 
 const connectDB = async (customUri) => {
     const uri = customUri || process.env.MONGODB_URI;
@@ -33,6 +30,20 @@ const connectDB = async (customUri) => {
         console.log(`Host: ${connection.connection.host}`);
         return connection;
     } catch (error) {
+        if (process.env.NODE_ENV !== "production" && String(error.message || "").includes("querySrv")) {
+            try {
+                dns.setServers(["8.8.8.8", "1.1.1.1"]);
+                const retryConn = await mongoose.connect(uri, options);
+                console.log("MongoDB connected successfully via fallback DNS!");
+                console.log(`Host: ${retryConn.connection.host}`);
+                return retryConn;
+            } catch (retryErr) {
+                console.error("MongoDB connection failed!");
+                console.error(retryErr.message);
+                if (process.env.NODE_ENV === "test") throw retryErr;
+                process.exit(1);
+            }
+        }
         console.error("MongoDB connection failed!");
         console.error(error.message);
         if (process.env.NODE_ENV === "test") {

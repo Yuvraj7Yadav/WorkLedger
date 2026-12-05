@@ -75,8 +75,8 @@ export default function Signup() {
       return;
     }
 
-    if (!/^124\d{5}$/.test(trimmed)) {
-      setStepError("Registration number must be an 8-digit numeric string starting with 124 (e.g. 12410147).");
+    if (!/^12[45]\d{5}$/.test(trimmed)) {
+      setStepError("Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12410147 or 12522842).");
       return;
     }
 
@@ -191,7 +191,7 @@ export default function Signup() {
         verificationToken,
       };
 
-      const response = await fetch(`${apiUrl}/api/auth/register`, {
+      const response = await fetch(`${apiUrl}/api/auth/register/student`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -231,6 +231,12 @@ export default function Signup() {
   const [empSubmitted, setEmpSubmitted] = useState(false);
   const [empError, setEmpError] = useState("");
 
+  const isValidPhone = (value) => {
+    const trimmed = String(value || "").trim();
+    const digits = trimmed.replace(/\D/g, "");
+    return /^[+\d\s()-]+$/.test(trimmed) && digits.length >= 7 && digits.length <= 15;
+  };
+
   const handleEmployerRequestSubmit = async (e) => {
     e.preventDefault();
     setEmpError("");
@@ -249,6 +255,10 @@ export default function Signup() {
     }
     if (!empForm.phone.trim()) {
       setEmpError("Contact phone number is required.");
+      return;
+    }
+    if (!isValidPhone(empForm.phone)) {
+      setEmpError("Please enter a valid contact phone number (7 to 15 digits).");
       return;
     }
 
@@ -307,6 +317,10 @@ export default function Signup() {
     }
     if (!staffForm.department.trim()) {
       setStaffError("Department / Division is required.");
+      return;
+    }
+    if (staffForm.phone.trim() && !isValidPhone(staffForm.phone)) {
+      setStaffError("Please enter a valid contact phone number (7 to 15 digits).");
       return;
     }
 
@@ -458,7 +472,7 @@ export default function Signup() {
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. 12410147"
+                    placeholder="e.g. 12410147 or 12522842"
                     value={regNumber}
                     onChange={(e) => {
                       setRegNumber(e.target.value.trim());

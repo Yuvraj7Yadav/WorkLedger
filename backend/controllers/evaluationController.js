@@ -3,10 +3,35 @@ const Evaluation = require("../models/Evaluation");
 const Rubric = require("../models/Rubric");
 const Agreement = require("../models/Agreement");
 const AuditEntry = require("../models/AuditEntry");
+const Employer = require("../models/Employer");
+const {
+    buildIndustrySupervisorAgreementQuery,
+    isIndustrySupervisorAuthorizedForAgreement
+} = require("../utils/supervisorScope");
 require("../models/User");
-require("../models/Employer");
 require("../models/Offer");
 require("../models/Opportunity");
+
+async function canAccessAgreementEvaluation(user, agreement, { allowStudent = false } = {}) {
+    if (!user || !agreement) return false;
+    if (["INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN"].includes(user.role)) {
+        return true;
+    }
+    if (user.role === "FACULTY_SUPERVISOR" && agreement.facultySupervisorId?.toString() === user._id.toString()) {
+        return true;
+    }
+    if (allowStudent && user.role === "STUDENT" && agreement.studentId?.toString() === user._id.toString()) {
+        return true;
+    }
+    if (user.role === "INDUSTRY_SUPERVISOR") {
+        return isIndustrySupervisorAuthorizedForAgreement(user, agreement);
+    }
+    if (user.role === "EMPLOYER_ADMIN") {
+        const emp = await Employer.findOne({ primaryAdminId: user._id }).select("_id");
+        return Boolean(emp && agreement.employerId?.toString() === emp._id.toString());
+    }
+    return false;
+}
 
 /**
  * Ensures baseline NEP Evaluation Rubric exists
@@ -77,26 +102,34 @@ async function getRubrics(req, res) {
 async function submitEvaluation(req, res) {
     try {
         const { agreementId, studentId, rubricId, score, remarks, status } = req.body;
+        const normalizedAgreementId = typeof agreementId === "string" ? agreementId.trim() : agreementId;
 
-        if (!agreementId || score === undefined) {
+        if (!normalizedAgreementId || score === undefined || score === null || String(score).trim() === "") {
             return res.status(400).json({
                 success: false,
                 message: "Agreement ID and numerical score are required."
             });
         }
 
-        if (!mongoose.Types.ObjectId.isValid(agreementId)) {
+        if (!mongoose.Types.ObjectId.isValid(normalizedAgreementId)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid agreement ID format."
             });
         }
 
-        const agreement = await Agreement.findById(agreementId);
+        const agreement = await Agreement.findById(normalizedAgreementId);
         if (!agreement) {
             return res.status(404).json({
                 success: false,
                 message: "Agreement not found."
+            });
+        }
+
+        if (!(await canAccessAgreementEvaluation(req.user, agreement))) {
+            return res.status(403).json({
+                success: false,
+                message: "Forbidden: You are not authorized to submit evaluations for this agreement."
             });
         }
 
@@ -122,15 +155,23 @@ async function submitEvaluation(req, res) {
             ? String(status).toUpperCase()
             : "COMPLETED";
 
-        // Find existing or create new evaluation
+        // Prevent accidental duplicate submission once finalized (SUBMITTED / COMPLETED)
         let evaluation = await Evaluation.findOne({
             agreementId: agreement._id,
             evaluatorId: req.user._id
         });
 
+        if (evaluation && ["SUBMITTED", "COMPLETED"].includes(evaluation.status)) {
+            return res.status(409).json({
+                success: false,
+                message: `Performance evaluation has already been submitted for this agreement (score: ${evaluation.score}/100, status: ${evaluation.status}).`,
+                evaluation
+            });
+        }
+
         if (evaluation) {
             evaluation.score = numScore;
-            evaluation.remarks = remarks ? String(remarks).trim() : evaluation.remarks;
+            evaluation.remarks = remarks !== undefined ? String(remarks).trim() : evaluation.remarks;
             evaluation.status = evalStatus;
             evaluation.rubricId = targetRubricId;
             await evaluation.save();
@@ -159,10 +200,22 @@ async function submitEvaluation(req, res) {
             }
         });
 
+        const populatedEvaluation = await Evaluation.findById(evaluation._id)
+            .populate("evaluatorId", "name email role uid")
+            .populate("studentId", "name email studentId universityId uid department avatar")
+            .populate("rubricId")
+            .populate({
+                path: "agreementId",
+                populate: [
+                    { path: "employerId", select: "name organisationName companyName email" },
+                    { path: "offerId", populate: { path: "opportunityId", select: "title" } }
+                ]
+            });
+
         return res.status(200).json({
             success: true,
             message: "Student internship performance evaluation submitted.",
-            evaluation
+            evaluation: populatedEvaluation || evaluation
         });
     } catch (error) {
         console.error("submitEvaluation error:", error);
@@ -197,14 +250,7 @@ async function getAgreementEvaluations(req, res) {
             });
         }
 
-        // Security check: only authorized parties for this agreement (or admins) may view
-        const user = req.user;
-        const isAcademicAuthority = ["INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN"].includes(user.role);
-        const isAssignedFaculty = user.role === "FACULTY_SUPERVISOR" && agreement.facultySupervisorId?.toString() === user._id.toString();
-        const isTargetStudent = user.role === "STUDENT" && agreement.studentId?.toString() === user._id.toString();
-        const isAssociatedEmployer = ["EMPLOYER_ADMIN", "INDUSTRY_SUPERVISOR"].includes(user.role);
-
-        if (!isAcademicAuthority && !isAssignedFaculty && !isTargetStudent && !isAssociatedEmployer) {
+        if (!(await canAccessAgreementEvaluation(req.user, agreement, { allowStudent: true }))) {
             return res.status(403).json({
                 success: false,
                 message: "Access forbidden. You are not authorized to view evaluations for this agreement."
@@ -290,6 +336,61 @@ async function getFacultyEvaluations(req, res) {
 }
 
 /**
+ * GET /api/evaluations/supervisor
+ * Industry Supervisors retrieve evaluations they submitted for their scoped placements
+ */
+async function getSupervisorEvaluations(req, res) {
+    try {
+        if (req.user.role !== "INDUSTRY_SUPERVISOR") {
+            return res.status(403).json({
+                success: false,
+                message: "Access forbidden. Industry supervisor privileges required."
+            });
+        }
+
+        const scopedAgreements = await Agreement.find(buildIndustrySupervisorAgreementQuery(req.user)).select("_id");
+        const scopedAgreementIds = scopedAgreements.map((a) => a._id);
+
+        if (scopedAgreementIds.length === 0) {
+            return res.status(200).json({
+                success: true,
+                count: 0,
+                evaluations: []
+            });
+        }
+
+        const evaluations = await Evaluation.find({
+            agreementId: { $in: scopedAgreementIds },
+            evaluatorId: req.user._id
+        })
+            .populate("evaluatorId", "name email role uid")
+            .populate("studentId", "name email studentId universityId uid department avatar")
+            .populate("rubricId")
+            .populate({
+                path: "agreementId",
+                populate: [
+                    { path: "employerId", select: "name organisationName companyName email" },
+                    { path: "offerId", populate: { path: "opportunityId", select: "title" } }
+                ]
+            })
+            .sort({ createdAt: -1 });
+
+        return res.status(200).json({
+            success: true,
+            count: evaluations.length,
+            evaluations
+        });
+    } catch (error) {
+        console.error("getSupervisorEvaluations error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve supervisor evaluations.",
+            error: error.message
+        });
+    }
+}
+
+/**
  * GET /api/evaluations/my
  * Student views their evaluations
  */
@@ -323,6 +424,7 @@ module.exports = {
     getRubrics,
     submitEvaluation,
     getAgreementEvaluations,
+    getSupervisorEvaluations,
     getFacultyEvaluations,
     getMyEvaluations
 };

@@ -57,8 +57,7 @@ function computeAuthJson(requiredRole, allowedRoles) {
 
   const hasAccess =
     acceptableRoles.length === 0 ||
-    acceptableRoles.includes(user.role) ||
-    user.role === "ADMIN";
+    acceptableRoles.includes(user.role);
 
   return JSON.stringify({
     loading: false,

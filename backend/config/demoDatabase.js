@@ -1,14 +1,7 @@
 const mongoose = require("mongoose");
 const dns = require("dns");
 
-// Use reliable public DNS in local development if needed
-if (process.env.NODE_ENV !== "production") {
-    try {
-        dns.setServers(["8.8.8.8", "1.1.1.1"]);
-    } catch {
-        // Ignore if restricted
-    }
-}
+// Keep system DNS by default; database.js handles fallback to public DNS if needed
 
 let demoConnection = null;
 

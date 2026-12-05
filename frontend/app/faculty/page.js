@@ -737,7 +737,7 @@ export default function FacultyDashboard() {
                         {selectedAgreement.employerId?.companyName || selectedAgreement.employerId?.organisationName || selectedAgreement.employerId?.name || "Employer"}
                       </p>
                       <p className="text-[var(--wl-text-muted)] text-[11px] mt-0.5">
-                        UID: <span className="text-orange-400 font-mono font-bold">{selectedAgreement.employerId?.uid || "EMP-000001"}</span>
+                        UID: <span className="text-orange-400 font-mono font-bold">{selectedAgreement.signatures?.find((s) => s.signerRole === "EMPLOYER_ADMIN")?.signerId?.uid || selectedAgreement.employerId?.uid || "N/A"}</span>
                       </p>
                       <p className="text-[var(--wl-text-muted)] text-[11px]">
                         Contact: <span className="text-[var(--wl-text)]">{selectedAgreement.employerId?.contactEmail || "N/A"}</span>
@@ -786,7 +786,7 @@ export default function FacultyDashboard() {
                             <div>
                               <div className="flex items-center gap-2">
                                 <span className="font-bold text-[var(--wl-text)]">Employer Signature</span>
-                                <span className="text-xs text-[var(--wl-text-muted)]">({selectedAgreement.employerId?.name || "Karan Raj"})</span>
+                                <span className="text-xs text-[var(--wl-text-muted)]">({eSig?.signerId?.name || selectedAgreement.employerId?.organisationName || selectedAgreement.employerId?.name || "Employer Admin"})</span>
                               </div>
                               <span className="text-[11px] text-[var(--wl-text-muted)] block mt-0.5 font-mono">
                                 {eSig?.signatureReference || "EMPLOYER_VERIFIED_SIGNATURE"}
@@ -817,7 +817,7 @@ export default function FacultyDashboard() {
                             <div>
                               <div className="flex items-center gap-2">
                                 <span className="font-bold text-[var(--wl-text)]">Faculty Supervisor Countersignature</span>
-                                <span className="text-xs text-cyan-500 font-semibold">(You — Shreya Rawat)</span>
+                                <span className="text-xs text-cyan-500 font-semibold">(You — {user?.name || selectedAgreement.facultySupervisorId?.name || "Faculty Supervisor"})</span>
                               </div>
                               <span className="text-[11px] text-[var(--wl-text-muted)] block mt-0.5">
                                 Academic endorsement and validation under university regulations

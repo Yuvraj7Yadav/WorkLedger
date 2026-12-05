@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCurrentUser } from "../../lib/useCurrentUser";
@@ -38,7 +38,6 @@ export const ROLE_NAVIGATION = {
   ],
   EMPLOYER_ADMIN: [
     { label: "Dashboard",       href: "/employer",               icon: "dashboard" },
-    { label: "Post Opportunity",href: "/employer#post",          icon: "plus"      },
     { label: "Manage Postings", href: "/employer#opportunities", icon: "briefcase" },
     { label: "Review Applicants",href: "/employer#applicants",   icon: "users"     },
     { label: "Active Interns",  href: "/employer#interns",       icon: "badge"     },
@@ -203,6 +202,113 @@ export default function Sidebar({
   const effectiveRole = propRole || currentUser?.role || "STUDENT";
   const navLinks = ROLE_NAVIGATION[effectiveRole] || ROLE_NAVIGATION.STUDENT;
 
+  const [scrollSpyState, setScrollSpyState] = useState(null);
+  const suppressScrollSpyUntilRef = useRef(0);
+  const desktopScrollContainerRef = useRef(null);
+
+  // Sync sidebar active item with page scroll across all role dashboards without mutating URL hash
+  useEffect(() => {
+    let rafId = null;
+
+    const computeScrollSection = () => {
+      rafId = null;
+      if (Date.now() < suppressScrollSpyUntilRef.current) return;
+
+      const sections = navLinks
+        .map((item) => {
+          const [itemPath, itemHash] = item.href.split("#");
+          if (itemPath !== pathname) return null;
+          const targetId = itemHash || "dashboard";
+          const normalizedHash = itemHash ? `#${itemHash}` : "";
+          const el = document.getElementById(targetId);
+          if (!el) return null;
+          const rect = el.getBoundingClientRect();
+          if (rect.height <= 2) return null;
+          return { normalizedHash, top: rect.top };
+        })
+        .filter(Boolean);
+
+      // Single-section / tab-switched pages (e.g. Faculty) keep hash-driven active state
+      if (sections.length < 2) {
+        setScrollSpyState((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      sections.sort((a, b) => a.top - b.top);
+
+      let nextHash = sections[0].normalizedHash;
+      const scrollY = window.scrollY || window.pageYOffset || 0;
+      const docHeight = document.documentElement.scrollHeight;
+
+      if (scrollY <= 40) {
+        nextHash = sections[0].normalizedHash;
+      } else if (window.innerHeight + scrollY >= docHeight - 24) {
+        nextHash = sections[sections.length - 1].normalizedHash;
+      } else {
+        const triggerOffset = 140;
+        for (const section of sections) {
+          if (section.top <= triggerOffset) {
+            nextHash = section.normalizedHash;
+          } else {
+            break;
+          }
+        }
+      }
+
+      setScrollSpyState((prev) =>
+        prev?.pathname === pathname && prev.hash === nextHash
+          ? prev
+          : { pathname, hash: nextHash }
+      );
+    };
+
+    const scheduleCheck = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(computeScrollSection);
+    };
+
+    const handleManualNav = () => {
+      suppressScrollSpyUntilRef.current = Date.now() + 800;
+      setScrollSpyState(null);
+    };
+
+    // Sample initial scroll position asynchronously after mount/route switch
+    scheduleCheck();
+
+    window.addEventListener("scroll", scheduleCheck, { passive: true });
+    window.addEventListener("resize", scheduleCheck, { passive: true });
+    window.addEventListener("p15_nav", handleManualNav);
+    window.addEventListener("hashchange", handleManualNav);
+
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== "undefined" && document.documentElement) {
+      resizeObserver = new ResizeObserver(scheduleCheck);
+      resizeObserver.observe(document.documentElement);
+    }
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", scheduleCheck);
+      window.removeEventListener("resize", scheduleCheck);
+      window.removeEventListener("p15_nav", handleManualNav);
+      window.removeEventListener("hashchange", handleManualNav);
+      resizeObserver?.disconnect();
+    };
+  }, [pathname, navLinks]);
+
+  const effectiveHash =
+    scrollSpyState?.pathname === pathname ? scrollSpyState.hash : hash;
+
+  // Keep the active item visible inside the sidebar container when the sidebar itself overflows
+  useEffect(() => {
+    const container = desktopScrollContainerRef.current;
+    if (!container || container.scrollHeight <= container.clientHeight) return;
+    const activeEl = container.querySelector('[data-sidebar-active="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [effectiveHash, pathname]);
+
   const roleLabels = {
     STUDENT: "Student Portal",
     EMPLOYER_ADMIN: "Employer Admin",
@@ -215,7 +321,7 @@ export default function Sidebar({
   };
 
   const navContent = (
-    <div className="flex flex-col h-full justify-between">
+    <div className="flex flex-col min-h-full justify-between">
       {/* Header / Brand */}
       <div>
         <button
@@ -249,14 +355,17 @@ export default function Sidebar({
         {/* Navigation list */}
         <nav className="p-3 space-y-0.5" aria-label="Sidebar navigation">
           {navLinks.map((item) => {
-            const isActive = computeIsActive(item, pathname, hash);
+            const isActive = computeIsActive(item, pathname, effectiveHash);
 
             return (
               <Link
                 key={item.label}
                 href={item.href}
+                data-sidebar-active={isActive ? "true" : undefined}
                 onClick={(e) => {
                   onCloseMobile?.();
+                  suppressScrollSpyUntilRef.current = Date.now() + 800;
+                  setScrollSpyState(null);
 
                   const [itemPath, itemHash] = item.href.split("#");
                   const targetHash = itemHash ? `#${itemHash}` : "";
@@ -321,8 +430,16 @@ export default function Sidebar({
             </p>
             <div className="flex items-center justify-between text-[10px] font-mono mt-0.5">
               <span className="text-[#FF7900] truncate">{effectiveRole}</span>
-              {currentUser?.uid && (
-                <span className="text-[var(--wl-text-muted)] font-semibold">{currentUser.uid}</span>
+              {effectiveRole === "STUDENT" ? (
+                (currentUser?.registrationNumber || currentUser?.universityId) && (
+                  <span className="text-[var(--wl-text-muted)] font-semibold">
+                    {currentUser.registrationNumber || currentUser.universityId}
+                  </span>
+                )
+              ) : (
+                currentUser?.uid && (
+                  <span className="text-[var(--wl-text-muted)] font-semibold">{currentUser.uid}</span>
+                )
               )}
             </div>
           </div>
@@ -346,7 +463,7 @@ export default function Sidebar({
           isCollapsed ? "w-[4.5rem]" : "w-64"
         }`}
       >
-        <div className="sticky top-0 h-screen overflow-y-auto">
+        <div ref={desktopScrollContainerRef} className="sticky top-0 h-screen overflow-y-auto">
           {navContent}
         </div>
       </aside>

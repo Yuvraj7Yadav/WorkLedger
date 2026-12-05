@@ -492,48 +492,50 @@ export default function AdminDashboard() {
                   }
 
                   return (
-                    <table className="w-full text-left text-xs border-collapse">
+                    <table className="w-full md:table-fixed text-left text-xs border-collapse">
                       <thead>
-                        <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                          <th className="py-2.5 px-3">Company Name</th>
-                          <th className="py-2.5 px-3">Contact Person</th>
-                          <th className="py-2.5 px-3">Official Email / Phone</th>
-                          <th className="py-2.5 px-3">Description / Details</th>
-                          <th className="py-2.5 px-3">Submitted</th>
-                          <th className="py-2.5 px-3">Status</th>
-                          <th className="py-2.5 px-3 text-right">Actions</th>
+                        <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[10px]">
+                          <th className="py-2.5 px-2 md:w-[18%]">Company Name</th>
+                          <th className="py-2.5 px-2 md:w-[12%]">Contact Person</th>
+                          <th className="py-2.5 px-2 md:w-[19%]">Official Email / Phone</th>
+                          <th className="py-2.5 px-2 md:w-[16%]">Description / Details</th>
+                          <th className="py-2.5 px-2 md:w-[12%]">Submitted</th>
+                          <th className="py-2.5 px-2 md:w-[10%]">Status</th>
+                          <th className="py-2.5 px-2 md:w-[13%] text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#262e38]">
                         {filtered.map((req) => (
                           <tr key={req._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                            <td className="py-2.5 px-3 font-semibold text-[var(--wl-text)]">
+                            <td className="py-2.5 px-2 font-semibold text-[var(--wl-text)] break-words">
                               {req.companyName}
                               {req.website && (
                                 <a
                                   href={req.website}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="block text-[10px] text-teal-500 hover:underline truncate max-w-xs"
+                                  className="block text-[10px] text-teal-500 hover:underline truncate"
                                 >
                                   {req.website}
                                 </a>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-secondary)]">{req.contactPersonName}</td>
-                            <td className="py-2.5 px-3">
-                              <span className="font-mono text-[var(--wl-text-secondary)] block text-[11px]">{req.officialEmail}</span>
-                              <span className="text-[var(--wl-text-muted)] text-[10px]">{req.phone}</span>
+                            <td className="py-2.5 px-2 text-[var(--wl-text-secondary)] break-words">{req.contactPersonName}</td>
+                            <td className="py-2.5 px-2">
+                              <span className="font-mono text-[var(--wl-text-secondary)] block text-[11px] break-all">{req.officialEmail}</span>
+                              <span className="text-[var(--wl-text-muted)] text-[10px] break-all">{req.phone}</span>
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-muted)] text-[11px] max-w-xs truncate">
-                              {req.description || req.verificationDetails || "—"}
+                            <td className="py-2.5 px-2 text-[var(--wl-text-muted)] text-[11px]">
+                              <div className="line-clamp-2 break-words" title={req.description || req.verificationDetails || ""}>
+                                {req.description || req.verificationDetails || "—"}
+                              </div>
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-muted)] font-mono text-[10px]">
+                            <td className="py-2.5 px-2 text-[var(--wl-text-muted)] font-mono text-[10px]">
                               {new Date(req.createdAt).toLocaleDateString()}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-2">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
                                   req.status === "APPROVED"
                                     ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
                                     : req.status === "REJECTED"
@@ -544,19 +546,19 @@ export default function AdminDashboard() {
                                 {req.status}
                               </span>
                               {req.rejectionReason && (
-                                <span className="block text-[10px] text-rose-500 mt-0.5 max-w-[150px] truncate" title={req.rejectionReason}>
+                                <span className="block text-[10px] text-rose-500 mt-0.5 truncate" title={req.rejectionReason}>
                                   Reason: {req.rejectionReason}
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right">
                               {req.status === "PENDING" ? (
-                                <div className="flex items-center justify-end gap-1.5">
+                                <div className="flex flex-wrap items-center justify-end gap-1">
                                   <button
                                     type="button"
                                     disabled={isProcessingRequest}
                                     onClick={() => handleApproveAccessRequest(req._id, req.officialEmail)}
-                                    className="px-2.5 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
+                                    className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
                                   >
                                     Approve &amp; Invite
                                   </button>
@@ -570,7 +572,7 @@ export default function AdminDashboard() {
                                   </button>
                                 </div>
                               ) : (
-                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono">
+                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
                                   {req.reviewedBy?.name ? `Reviewed by ${req.reviewedBy.name}` : "Processed"}
                                 </span>
                               )}
@@ -602,44 +604,46 @@ export default function AdminDashboard() {
                   }
 
                   return (
-                    <table className="w-full text-left text-xs border-collapse">
+                    <table className="w-full md:table-fixed text-left text-xs border-collapse">
                       <thead>
                         <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                          <th className="py-2.5 px-3">Applicant Name</th>
-                          <th className="py-2.5 px-3">Institutional Email</th>
-                          <th className="py-2.5 px-3">Requested Role</th>
-                          <th className="py-2.5 px-3">Department / ID</th>
-                          <th className="py-2.5 px-3">Reason / Context</th>
-                          <th className="py-2.5 px-3">Submitted</th>
-                          <th className="py-2.5 px-3">Status</th>
-                          <th className="py-2.5 px-3 text-right">Actions</th>
+                          <th className="py-2.5 px-2 md:w-[13%]">Applicant Name</th>
+                          <th className="py-2.5 px-2 md:w-[18%]">Institutional Email</th>
+                          <th className="py-2.5 px-2 md:w-[14%]">Requested Role</th>
+                          <th className="py-2.5 px-2 md:w-[12%]">Department / ID</th>
+                          <th className="py-2.5 px-2 md:w-[11%]">Reason / Context</th>
+                          <th className="py-2.5 px-2 md:w-[11%]">Submitted</th>
+                          <th className="py-2.5 px-2 md:w-[9%]">Status</th>
+                          <th className="py-2.5 px-2 md:w-[12%] text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#262e38]">
                         {filtered.map((req) => (
                           <tr key={req._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                            <td className="py-2.5 px-3 font-semibold text-[var(--wl-text)]">{req.fullName}</td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-secondary)] font-mono text-[11px]">{req.institutionalEmail}</td>
-                            <td className="py-2.5 px-3">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-500 border border-purple-500/30">
+                            <td className="py-2.5 px-2 font-semibold text-[var(--wl-text)] break-words">{req.fullName}</td>
+                            <td className="py-2.5 px-2 text-[var(--wl-text-secondary)] font-mono text-[11px] break-all">{req.institutionalEmail}</td>
+                            <td className="py-2.5 px-2">
+                              <span className="inline-block max-w-full truncate px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-500 border border-purple-500/30">
                                 {req.requestedRole === "FACULTY_SUPERVISOR" ? "Faculty Supervisor" : "Industry Supervisor"}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-muted)]">
+                            <td className="py-2.5 px-2 text-[var(--wl-text-muted)] break-words">
                               <span>{req.department}</span>
                               {req.employeeId && (
                                 <span className="block text-[10px] text-[var(--wl-text-subtle)] font-mono">ID: {req.employeeId}</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-muted)] text-[11px] max-w-xs truncate">
-                              {req.reason || "—"}
+                            <td className="py-2.5 px-2 text-[var(--wl-text-muted)] text-[11px]">
+                              <div className="line-clamp-2 break-words" title={req.reason || ""}>
+                                {req.reason || "—"}
+                              </div>
                             </td>
-                            <td className="py-2.5 px-3 text-[var(--wl-text-muted)] font-mono text-[10px]">
+                            <td className="py-2.5 px-2 text-[var(--wl-text-muted)] font-mono text-[10px]">
                               {new Date(req.createdAt).toLocaleDateString()}
                             </td>
-                            <td className="py-2.5 px-3">
+                            <td className="py-2.5 px-2">
                               <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
                                   req.status === "APPROVED"
                                     ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
                                     : req.status === "REJECTED"
@@ -650,19 +654,19 @@ export default function AdminDashboard() {
                                 {req.status}
                               </span>
                               {req.rejectionReason && (
-                                <span className="block text-[10px] text-rose-500 mt-0.5 max-w-[150px] truncate" title={req.rejectionReason}>
+                                <span className="block text-[10px] text-rose-500 mt-0.5 truncate" title={req.rejectionReason}>
                                   Reason: {req.rejectionReason}
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right">
+                            <td className="py-2.5 px-2 text-right">
                               {req.status === "PENDING" ? (
-                                <div className="flex items-center justify-end gap-1.5">
+                                <div className="flex flex-wrap items-center justify-end gap-1">
                                   <button
                                     type="button"
                                     disabled={isProcessingRequest}
                                     onClick={() => handleApproveAccessRequest(req._id, req.institutionalEmail)}
-                                    className="px-2.5 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
+                                    className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
                                   >
                                     Approve &amp; Invite
                                   </button>
@@ -676,7 +680,7 @@ export default function AdminDashboard() {
                                   </button>
                                 </div>
                               ) : (
-                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono">
+                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
                                   {req.reviewedBy?.name ? `Reviewed by ${req.reviewedBy.name}` : "Processed"}
                                 </span>
                               )}
@@ -731,35 +735,38 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
+            <div className="overflow-x-auto max-h-[460px] overflow-y-auto rounded-xl border border-[var(--wl-border-subtle)]">
+              <table className="w-full md:table-fixed text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10 bg-[var(--wl-surface)]">
                   <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                    <th className="py-2.5 px-3">Name</th>
-                    <th className="py-2.5 px-3">Email</th>
-                    <th className="py-2.5 px-3">Role</th>
-                    <th className="py-2.5 px-3">Department / Org</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3">Action</th>
+                    <th className="py-2.5 px-2 md:w-[18%]">Name</th>
+                    <th className="py-2.5 px-2 md:w-[23%]">Email</th>
+                    <th className="py-2.5 px-2 md:w-[19%]">Role</th>
+                    <th className="py-2.5 px-2 md:w-[15%]">Department / Org</th>
+                    <th className="py-2.5 px-2 md:w-[9%]">Status</th>
+                    <th className="py-2.5 px-1.5 md:w-[16%] text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#262e38]">
                   {filteredUsers.map((u) => (
                     <tr key={u._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                      <td className="py-2.5 px-3 font-semibold text-[var(--wl-text)]">{u.name}</td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-secondary)] font-mono text-[11px]">{u.email}</td>
-                      <td className="py-2.5 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text-secondary)]">
+                      <td className="py-2.5 px-2 font-semibold text-[var(--wl-text)] break-words">{u.name}</td>
+                      <td className="py-2.5 px-2 text-[var(--wl-text-secondary)] font-mono text-[11px] break-all">{u.email}</td>
+                      <td className="py-2.5 px-2">
+                        <span
+                          title={u.role}
+                          className="inline-block max-w-full truncate align-middle px-2 py-0.5 rounded text-[10px] font-bold bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text-secondary)]"
+                        >
                           {u.role}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-muted)]">{u.department || "—"}</td>
-                      <td className="py-2.5 px-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${u.isActive !== false ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30" : "bg-rose-500/15 text-rose-500 border border-rose-500/30"}`}>
+                      <td className="py-2.5 px-2 text-[var(--wl-text-muted)] break-words">{u.department || "—"}</td>
+                      <td className="py-2.5 px-2">
+                        <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${u.isActive !== false ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30" : "bg-rose-500/15 text-rose-500 border border-rose-500/30"}`}>
                           {u.isActive !== false ? "Active" : "Inactive"}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-1.5 text-right">
                         {u._id !== user?._id && (
                           <button
                             type="button"
@@ -767,7 +774,7 @@ export default function AdminDashboard() {
                               e.stopPropagation();
                               handleToggleUserStatus(u._id, u.isActive !== false);
                             }}
-                            className="px-2 py-1 rounded text-[10px] font-semibold bg-[var(--wl-surface-alt)] hover:bg-[var(--wl-surface-alt)] text-[var(--wl-text-secondary)] border border-[var(--wl-border)] cursor-pointer"
+                            className="px-2 py-1 rounded text-[10px] font-semibold whitespace-nowrap bg-[var(--wl-surface-alt)] hover:bg-[var(--wl-surface-alt)] text-[var(--wl-text-secondary)] border border-[var(--wl-border)] cursor-pointer"
                           >
                             {u.isActive !== false ? "Deactivate" : "Activate"}
                           </button>
@@ -797,38 +804,43 @@ export default function AdminDashboard() {
               <span className="text-xs font-mono text-[var(--wl-text-muted)]">{auditLogs.length} Recent Logs</span>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
+            <div className="overflow-x-auto max-h-[460px] overflow-y-auto rounded-xl border border-[var(--wl-border-subtle)]">
+              <table className="w-full md:table-fixed text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10 bg-[var(--wl-surface)]">
                   <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                    <th className="py-2.5 px-3">Timestamp</th>
-                    <th className="py-2.5 px-3">Actor</th>
-                    <th className="py-2.5 px-3">Action</th>
-                    <th className="py-2.5 px-3">Entity</th>
-                    <th className="py-2.5 px-3">Details</th>
+                    <th className="py-2.5 px-2.5 md:w-[17%]">Timestamp</th>
+                    <th className="py-2.5 px-2.5 md:w-[20%]">Actor</th>
+                    <th className="py-2.5 px-2.5 md:w-[21%]">Action</th>
+                    <th className="py-2.5 px-2.5 md:w-[12%]">Entity</th>
+                    <th className="py-2.5 px-2.5 md:w-[30%]">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#262e38]">
-                  {auditLogs.map((log) => (
-                    <tr key={log._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                      <td className="py-2.5 px-3 text-[var(--wl-text-muted)] font-mono text-[10px]">
-                        {new Date(log.createdAt).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="font-semibold text-[var(--wl-text)] block">{log.actorId?.name || "System"}</span>
-                        <span className="text-[10px] text-[var(--wl-text-muted)]">{log.actorId?.role}</span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <span className="font-mono text-[11px] text-orange-400 font-semibold">{log.action}</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-secondary)] font-mono text-[11px]">
-                        {log.entityType}
-                      </td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-muted)] text-[11px] max-w-xs truncate">
-                        {log.details ? JSON.stringify(log.details) : "—"}
-                      </td>
-                    </tr>
-                  ))}
+                  {auditLogs.map((log) => {
+                    const detailsText = log.details ? JSON.stringify(log.details) : "—";
+                    return (
+                      <tr key={log._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
+                        <td className="py-2.5 px-2.5 text-[var(--wl-text-muted)] font-mono text-[10px] break-words">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-2.5 break-words">
+                          <span className="font-semibold text-[var(--wl-text)] block">{log.actorId?.name || "System"}</span>
+                          <span className="text-[10px] text-[var(--wl-text-muted)] break-all">{log.actorId?.role}</span>
+                        </td>
+                        <td className="py-2.5 px-2.5">
+                          <span className="font-mono text-[11px] text-orange-400 font-semibold break-all">{log.action}</span>
+                        </td>
+                        <td className="py-2.5 px-2.5 text-[var(--wl-text-secondary)] font-mono text-[11px] break-words">
+                          {log.entityType}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-[var(--wl-text-muted)] text-[11px]">
+                          <div className="truncate" title={detailsText}>
+                            {detailsText}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1212,39 +1224,39 @@ export default function AdminDashboard() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full md:table-fixed text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                    <th className="py-2.5 px-3">Student</th>
-                    <th className="py-2.5 px-3">Employer</th>
-                    <th className="py-2.5 px-3">Faculty Mentor</th>
-                    <th className="py-2.5 px-3">Verified Hours</th>
-                    <th className="py-2.5 px-3">Credits</th>
-                    <th className="py-2.5 px-3">Signatures</th>
-                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-2.5 md:w-[23%]">Student</th>
+                    <th className="py-2.5 px-2.5 md:w-[16%]">Employer</th>
+                    <th className="py-2.5 px-2.5 md:w-[15%]">Faculty Mentor</th>
+                    <th className="py-2.5 px-2.5 md:w-[10%]">Verified Hours</th>
+                    <th className="py-2.5 px-2.5 md:w-[9%]">Credits</th>
+                    <th className="py-2.5 px-2.5 md:w-[14%]">Signatures</th>
+                    <th className="py-2.5 px-2.5 md:w-[13%]">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#262e38]">
                   {placements.map((p) => (
                     <tr key={p._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-2.5 break-words">
                         <span className="font-semibold text-[var(--wl-text)] block">{p.studentId?.name}</span>
-                        <span className="text-[10px] text-[var(--wl-text-muted)]">{p.studentId?.email}</span>
+                        <span className="text-[10px] text-[var(--wl-text-muted)] break-all">{p.studentId?.email}</span>
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-secondary)]">
+                      <td className="py-2.5 px-2.5 text-[var(--wl-text-secondary)] break-words">
                         {p.employerId?.organisationName || p.employerId?.companyName || "Partner"}
                       </td>
-                      <td className="py-2.5 px-3 text-[var(--wl-text-secondary)]">
+                      <td className="py-2.5 px-2.5 text-[var(--wl-text-secondary)] break-words">
                         {p.facultySupervisorId?.name || <span className="text-rose-500 font-semibold">Unassigned</span>}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-cyan-500">
+                      <td className="py-2.5 px-2.5 font-mono text-cyan-500">
                         {p.verifiedHours ?? 0} hrs
                       </td>
-                      <td className="py-2.5 px-3 font-semibold text-emerald-500">
+                      <td className="py-2.5 px-2.5 font-semibold text-emerald-500">
                         {p.approvedCredits > 0 ? `${p.approvedCredits} Cr` : "Pending"}
                       </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-1 text-[10px]">
+                      <td className="py-2.5 px-2.5">
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
                           {p.signatures?.map((sig) => (
                             <span
                               key={sig._id}
@@ -1255,8 +1267,8 @@ export default function AdminDashboard() {
                           ))}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${p.status === "EXECUTED" ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500" : "bg-amber-500/15 border border-amber-500/30 text-amber-500"}`}>
+                      <td className="py-2.5 px-2.5">
+                        <span className={`inline-block max-w-full truncate px-2 py-0.5 rounded text-[10px] font-bold ${p.status === "EXECUTED" ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500" : "bg-amber-500/15 border border-amber-500/30 text-amber-500"}`}>
                           {p.status}
                         </span>
                       </td>

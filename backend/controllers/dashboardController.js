@@ -7,6 +7,7 @@ const Agreement = require("../models/Agreement");
 const HourLog = require("../models/HourLog");
 const CreditApproval = require("../models/CreditApproval");
 const Evaluation = require("../models/Evaluation");
+const { buildIndustrySupervisorAgreementQuery } = require("../utils/supervisorScope");
 
 /**
  * GET /api/dashboard/stats
@@ -117,9 +118,11 @@ async function getRoleDashboardStats(req, res) {
         }
 
         if (role === "INDUSTRY_SUPERVISOR") {
+            const scopedAgreements = await Agreement.find(buildIndustrySupervisorAgreementQuery(req.user)).select("_id");
+            const scopedAgreementIds = scopedAgreements.map((a) => a._id);
             const [evaluations, pendingLogs] = await Promise.all([
                 Evaluation.countDocuments({ evaluatorId: userId }),
-                HourLog.countDocuments({ status: "SUBMITTED" })
+                HourLog.countDocuments({ agreementId: { $in: scopedAgreementIds }, status: "SUBMITTED" })
             ]);
 
             return res.status(200).json({

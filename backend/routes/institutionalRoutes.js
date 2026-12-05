@@ -16,6 +16,8 @@ router.patch("/employers/:id/verify", authenticate, authorize("ADMIN", "INTERNSH
 // 3. Placements & Tripartite Agreement Oversight
 router.get("/placements", authenticate, authorize(...ALL_INSTITUTIONAL_ROLES), institutionalController.getPlacements);
 router.patch("/agreements/:id/assign-supervisor", authenticate, authorize("INTERNSHIP_COORDINATOR", "HOD", "ADMIN"), institutionalController.assignFacultySupervisor);
+router.get("/industry-supervisors", authenticate, authorize("INTERNSHIP_COORDINATOR"), institutionalController.getIndustrySupervisors);
+router.patch("/agreements/:id/assign-industry-supervisor", authenticate, authorize("INTERNSHIP_COORDINATOR"), institutionalController.assignIndustrySupervisor);
 
 // 4. Faculty Supervisor Activity & Workload
 router.get("/faculty", authenticate, authorize(...ALL_INSTITUTIONAL_ROLES), institutionalController.getFacultyWorkload);

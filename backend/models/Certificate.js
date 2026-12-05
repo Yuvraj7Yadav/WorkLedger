@@ -42,6 +42,21 @@ const certificateSchema = new mongoose.Schema(
             default: "PENDING",
             required: true
         },
+        revokedAt: {
+            type: Date,
+            default: null
+        },
+        revokedBy: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null
+        },
+        revocationReason: {
+            type: String,
+            trim: true,
+            maxlength: 1000,
+            default: ""
+        },
         metadata: {
             studentName: { type: String, trim: true },
             registrationNumber: { type: String, trim: true },

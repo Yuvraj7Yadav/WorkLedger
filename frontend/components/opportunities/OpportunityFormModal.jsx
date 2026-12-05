@@ -10,19 +10,36 @@ export default function OpportunityFormModal({
 }) {
   const isEditing = Boolean(opportunityToEdit);
 
+  // Derive normalized fields from backend Opportunity schema strings/fields
+  const initialLocationStr = typeof opportunityToEdit?.location === "string" ? opportunityToEdit.location.trim() : "";
+  const initialLocationLower = initialLocationStr.toLowerCase();
+  const derivedLocationType = opportunityToEdit?.locationType
+    || (initialLocationLower === "remote" ? "REMOTE" : initialLocationLower === "hybrid" ? "HYBRID" : "ON_SITE");
+  const locParts = derivedLocationType !== "REMOTE" && !["remote", "hybrid", "on-site"].includes(initialLocationLower) && initialLocationStr
+    ? initialLocationStr.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  const derivedCity = typeof opportunityToEdit?.location === "object"
+    ? (opportunityToEdit?.location?.city || "")
+    : (locParts[0] || "");
+  const derivedState = typeof opportunityToEdit?.location === "object"
+    ? (opportunityToEdit?.location?.state || "")
+    : (locParts.slice(1).join(", ") || "");
+  const rawDeadline = opportunityToEdit?.applicationDeadline || opportunityToEdit?.endDate;
+  const parsedDuration = opportunityToEdit?.durationWeeks ?? (opportunityToEdit?.duration ? parseInt(opportunityToEdit.duration, 10) || 12 : 12);
+
   const [formData, setFormData] = useState({
     title: opportunityToEdit?.title || "",
     type: opportunityToEdit?.type || "INTERNSHIP",
     description: opportunityToEdit?.description || "",
-    locationType: opportunityToEdit?.locationType || "ON_SITE",
-    city: opportunityToEdit?.location?.city || "",
-    state: opportunityToEdit?.location?.state || "",
+    locationType: derivedLocationType,
+    city: derivedCity,
+    state: derivedState,
     stipendAmount: opportunityToEdit?.stipend?.amount ?? 15000,
-    stipendFrequency: opportunityToEdit?.stipend?.frequency || "MONTHLY",
-    durationWeeks: opportunityToEdit?.durationWeeks ?? 12,
-    openings: opportunityToEdit?.openings ?? 2,
-    applicationDeadline: opportunityToEdit?.applicationDeadline
-      ? new Date(opportunityToEdit.applicationDeadline).toISOString().split("T")[0]
+    stipendFrequency: opportunityToEdit?.stipend?.frequency || opportunityToEdit?.stipend?.period || "MONTHLY",
+    durationWeeks: parsedDuration,
+    openings: opportunityToEdit?.openings ?? opportunityToEdit?.openPositions ?? 2,
+    applicationDeadline: rawDeadline
+      ? new Date(rawDeadline).toISOString().split("T")[0]
       : "",
     skills: (opportunityToEdit?.skills || opportunityToEdit?.requirements?.skills || []).join(", "),
     minCgpa: opportunityToEdit?.eligibility?.minCgpa ?? opportunityToEdit?.requirements?.minCgpa ?? "",

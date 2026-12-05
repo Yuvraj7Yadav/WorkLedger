@@ -13,6 +13,12 @@ const OPPORTUNITY_TYPES = [
     "APPRENTICESHIP"
 ];
 
+const OPPORTUNITY_WORK_MODES = [
+    "ON_SITE",
+    "HYBRID",
+    "REMOTE"
+];
+
 const eligibilitySchema = new mongoose.Schema(
     {
         departments: { type: [String], default: [] },
@@ -68,6 +74,14 @@ const opportunitySchema = new mongoose.Schema(
                     return { requirements: val.trim() };
                 }
                 return val;
+            }
+        },
+
+        locationType: {
+            type: String,
+            enum: {
+                values: OPPORTUNITY_WORK_MODES,
+                message: "{VALUE} is not a valid work mode"
             }
         },
 

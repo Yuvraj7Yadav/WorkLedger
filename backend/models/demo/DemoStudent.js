@@ -12,8 +12,8 @@ const demoStudentSchema = new mongoose.Schema(
             unique: true,
             trim: true,
             match: [
-                /^124\d{5}$/,
-                "Registration number must be an 8-digit numeric string starting with 124 (e.g. 12429384)"
+                /^12[45]\d{5}$/,
+                "Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12429384 or 12522842)"
             ]
         },
 

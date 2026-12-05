@@ -242,6 +242,7 @@ async function getPlacements(req, res) {
             .populate("studentId", "name email studentId universityId department")
             .populate("employerId", "organisationName companyName name contactEmail")
             .populate("facultySupervisorId", "name email department")
+            .populate("industrySupervisorId", "name email uid department employerId")
             .populate({
                 path: "offerId",
                 populate: { path: "opportunityId", select: "title type stipend location" }
@@ -349,6 +350,151 @@ async function assignFacultySupervisor(req, res) {
         return res.status(500).json({
             success: false,
             message: "Failed to assign faculty supervisor.",
+            error: error.message
+        });
+    }
+}
+
+/**
+ * GET /api/institutional/industry-supervisors
+ * Lists active INDUSTRY_SUPERVISOR accounts for coordinator placement assignment
+ */
+async function getIndustrySupervisors(req, res) {
+    try {
+        const supervisors = await User.find({
+            role: "INDUSTRY_SUPERVISOR",
+            isActive: true,
+            accountStatus: { $nin: ["PENDING_APPROVAL", "SUSPENDED", "REJECTED"] }
+        })
+            .select("_id name email uid department employerId isActive accountStatus")
+            .populate("employerId", "organisationName companyName")
+            .sort({ name: 1 })
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            count: supervisors.length,
+            supervisors
+        });
+    } catch (error) {
+        console.error("getIndustrySupervisors error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve active industry supervisors.",
+            error: error.message
+        });
+    }
+}
+
+/**
+ * PATCH /api/institutional/agreements/:id/assign-industry-supervisor
+ * Coordinator assigns or updates an active INDUSTRY_SUPERVISOR on an EXECUTED placement agreement
+ */
+async function assignIndustrySupervisor(req, res) {
+    try {
+        const { id } = req.params;
+        const { industrySupervisorId } = req.body;
+
+        if (!industrySupervisorId) {
+            return res.status(400).json({
+                success: false,
+                message: "Validation Error: industrySupervisorId is required."
+            });
+        }
+
+        if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(industrySupervisorId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid ID format for agreement or industry supervisor."
+            });
+        }
+
+        const agreement = await Agreement.findById(id);
+        if (!agreement) {
+            return res.status(404).json({
+                success: false,
+                message: "Agreement not found."
+            });
+        }
+
+        if (agreement.status !== "EXECUTED") {
+            return res.status(400).json({
+                success: false,
+                message: `Industry supervisor can only be assigned to an EXECUTED placement agreement (current status: '${agreement.status}').`
+            });
+        }
+
+        const supervisor = await User.findById(industrySupervisorId);
+        if (!supervisor) {
+            return res.status(404).json({
+                success: false,
+                message: "Industry supervisor user not found."
+            });
+        }
+
+        if (supervisor.role !== "INDUSTRY_SUPERVISOR") {
+            return res.status(400).json({
+                success: false,
+                message: `Selected user (${supervisor.name}) does not have the INDUSTRY_SUPERVISOR role.`
+            });
+        }
+
+        if (
+            !supervisor.isActive ||
+            ["PENDING_APPROVAL", "SUSPENDED", "REJECTED"].includes(supervisor.accountStatus)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot assign an inactive or unapproved Industry Supervisor account."
+            });
+        }
+
+        const previousIndustrySupervisorId = agreement.industrySupervisorId || null;
+        if (
+            previousIndustrySupervisorId &&
+            previousIndustrySupervisorId.toString() === supervisor._id.toString()
+        ) {
+            return res.status(409).json({
+                success: false,
+                message: `Industry supervisor ${supervisor.name} is already assigned to this placement agreement.`
+            });
+        }
+
+        agreement.industrySupervisorId = supervisor._id;
+        await agreement.save();
+
+        await AuditEntry.create({
+            actorId: req.user._id,
+            action: "INDUSTRY_SUPERVISOR_ASSIGNED",
+            entityType: "Agreement",
+            entityId: agreement._id,
+            details: {
+                previousIndustrySupervisorId,
+                assignedIndustrySupervisorId: supervisor._id,
+                supervisorName: supervisor.name,
+                supervisorUid: supervisor.uid || null,
+                studentId: agreement.studentId,
+                employerId: agreement.employerId
+            },
+            ipAddress: req.ip
+        });
+
+        const populatedAgreement = await Agreement.findById(agreement._id)
+            .populate("studentId", "name email studentId universityId department")
+            .populate("employerId", "organisationName companyName name contactEmail")
+            .populate("facultySupervisorId", "name email department")
+            .populate("industrySupervisorId", "name email uid department employerId");
+
+        return res.status(200).json({
+            success: true,
+            message: `Industry supervisor ${supervisor.name} assigned successfully to placement agreement.`,
+            agreement: populatedAgreement
+        });
+    } catch (error) {
+        console.error("assignIndustrySupervisor error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to assign industry supervisor.",
             error: error.message
         });
     }
@@ -628,6 +774,8 @@ module.exports = {
     verifyEmployer,
     getPlacements,
     assignFacultySupervisor,
+    getIndustrySupervisors,
+    assignIndustrySupervisor,
     getFacultyWorkload,
     getInstitutionalAnalytics,
     getAuditLogs,

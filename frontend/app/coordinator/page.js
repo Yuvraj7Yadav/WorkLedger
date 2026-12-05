@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useSyncExternalStore } from "react";
+import React, { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import { useCurrentUser } from "../../lib/useCurrentUser";
 import api from "../../lib/api";
 import CertificateManagement from "../components/CertificateManagement";
@@ -80,44 +80,42 @@ export default function CoordinatorDashboard() {
   const [opportunities, setOpportunities] = useState([]);
   const [placements, setPlacements] = useState([]);
   const [facultyList, setFacultyList] = useState([]);
+  const [industrySupervisors, setIndustrySupervisors] = useState([]);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState("");
   const [assigningId, setAssigningId] = useState(null);
   const [selectedFaculty, setSelectedFaculty] = useState("");
-  const [refreshIndex, setRefreshIndex] = useState(0);
+  const [assigningIndustryId, setAssigningIndustryId] = useState(null);
+  const [selectedIndustrySupervisor, setSelectedIndustrySupervisor] = useState("");
+
+  const loadCoordinatorData = useCallback(async () => {
+    try {
+      const [statsRes, oppsRes, placementsRes, facultyRes, indSupRes, reportRes] = await Promise.all([
+        api.get("/api/dashboard/stats").catch(() => null),
+        api.get("/api/opportunities", { limit: 15 }).catch(() => ({ opportunities: [] })),
+        api.get("/api/institutional/placements").catch(() => ({ placements: [] })),
+        api.get("/api/institutional/faculty").catch(() => ({ faculty: [] })),
+        api.get("/api/institutional/industry-supervisors").catch(() => ({ supervisors: [] })),
+        api.get("/api/institutional/reports").catch(() => null)
+      ]);
+
+      if (statsRes?.stats) setDashStats(statsRes.stats);
+      if (oppsRes?.opportunities) setOpportunities(oppsRes.opportunities);
+      if (placementsRes?.placements) setPlacements(placementsRes.placements);
+      if (facultyRes?.faculty) setFacultyList(facultyRes.faculty);
+      if (indSupRes?.supervisors) setIndustrySupervisors(indSupRes.supervisors);
+      if (reportRes?.report) setReport(reportRes.report);
+    } catch (err) {
+      console.error("Coordinator data load failed:", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-    async function loadCoordinatorData() {
-      try {
-        const [statsRes, oppsRes, placementsRes, facultyRes, reportRes] = await Promise.all([
-          api.get("/api/dashboard/stats").catch(() => null),
-          api.get("/api/opportunities", { limit: 15 }).catch(() => ({ opportunities: [] })),
-          api.get("/api/institutional/placements").catch(() => ({ placements: [] })),
-          api.get("/api/institutional/faculty").catch(() => ({ faculty: [] })),
-          api.get("/api/institutional/reports").catch(() => null)
-        ]);
-
-        if (isMounted) {
-          if (statsRes?.stats) setDashStats(statsRes.stats);
-          if (oppsRes?.opportunities) setOpportunities(oppsRes.opportunities);
-          if (placementsRes?.placements) setPlacements(placementsRes.placements);
-          if (facultyRes?.faculty) setFacultyList(facultyRes.faculty);
-          if (reportRes?.report) setReport(reportRes.report);
-        }
-      } catch (err) {
-        console.error("Coordinator data load failed:", err);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    }
-
     loadCoordinatorData();
-    return () => {
-      isMounted = false;
-    };
-  }, [refreshIndex]);
+  }, [loadCoordinatorData]);
 
   const handleAssignSupervisor = async (agreementId) => {
     if (!selectedFaculty) {
@@ -129,14 +127,35 @@ export default function CoordinatorDashboard() {
       await api.patch(`/api/institutional/agreements/${agreementId}/assign-supervisor`, {
         facultySupervisorId: selectedFaculty
       });
+      await loadCoordinatorData();
       setActionMessage("Faculty supervisor assigned successfully!");
       setAssigningId(null);
       setSelectedFaculty("");
-      setRefreshIndex((prev) => prev + 1);
       setTimeout(() => setActionMessage(""), 4000);
     } catch (err) {
       console.error("Assignment failed:", err);
       setActionMessage(`Error: ${err.message || "Failed to assign supervisor."}`);
+    }
+  };
+
+  const handleAssignIndustrySupervisor = async (agreementId) => {
+    if (!selectedIndustrySupervisor) {
+      setActionMessage("Error: Please select an industry supervisor from the dropdown.");
+      return;
+    }
+    try {
+      setActionMessage("Assigning industry supervisor...");
+      const res = await api.patch(`/api/institutional/agreements/${agreementId}/assign-industry-supervisor`, {
+        industrySupervisorId: selectedIndustrySupervisor
+      });
+      await loadCoordinatorData();
+      setActionMessage(res?.message || "Industry supervisor assigned successfully!");
+      setAssigningIndustryId(null);
+      setSelectedIndustrySupervisor("");
+      setTimeout(() => setActionMessage(""), 4000);
+    } catch (err) {
+      console.error("Industry supervisor assignment failed:", err);
+      setActionMessage(`Error: ${err.message || "Failed to assign industry supervisor."}`);
     }
   };
 
@@ -277,42 +296,46 @@ export default function CoordinatorDashboard() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full md:table-fixed text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
-                  <th className="py-3 px-3">Student</th>
-                  <th className="py-3 px-3">Employer</th>
-                  <th className="py-3 px-3">Role / Opportunity</th>
-                  <th className="py-3 px-3">Faculty Supervisor</th>
-                  <th className="py-3 px-3">Verified Hours</th>
-                  <th className="py-3 px-3">Credits</th>
-                  <th className="py-3 px-3">Contract Status</th>
+                  <th className="py-3 px-2 md:w-[17%]">Student</th>
+                  <th className="py-3 px-2 md:w-[13%]">Employer</th>
+                  <th className="py-3 px-2 md:w-[17%]">Role / Opportunity</th>
+                  <th className="py-3 px-2 md:w-[13%]">Faculty Supervisor</th>
+                  <th className="py-3 px-2 md:w-[13%]">Industry Supervisor</th>
+                  <th className="py-3 px-2 md:w-[8%]">Hours</th>
+                  <th className="py-3 px-2 md:w-[8%]">Credits</th>
+                  <th className="py-3 px-2 md:w-[11%]">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#262e38]">
                 {placements.map((p) => (
                   <tr key={p._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                    <td className="py-3 px-3">
+                    <td className="py-3 px-2 break-words">
                       <span className="font-semibold text-[var(--wl-text)] block">{p.studentId?.name || "Student"}</span>
-                      <span className="text-[10px] text-[var(--wl-text-muted)]">{p.studentId?.email}</span>
+                      <span className="text-[10px] text-[var(--wl-text-muted)] break-all">{p.studentId?.email}</span>
                     </td>
-                    <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
+                    <td className="py-3 px-2 text-[var(--wl-text-secondary)] break-words">
                       {p.employerId?.organisationName || p.employerId?.companyName || p.employerId?.name || "Partner"}
                     </td>
-                    <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
+                    <td className="py-3 px-2 text-[var(--wl-text-secondary)] break-words">
                       {p.offerId?.opportunityId?.title || "Internship Placement"}
                     </td>
-                    <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
+                    <td className="py-3 px-2 text-[var(--wl-text-secondary)] break-words">
                       {p.facultySupervisorId?.name || <span className="text-rose-500">Unassigned</span>}
                     </td>
-                    <td className="py-3 px-3 font-mono text-cyan-500">
+                    <td className="py-3 px-2 text-[var(--wl-text-secondary)] break-words">
+                      {p.industrySupervisorId?.name || <span className="text-amber-500/80">Unassigned</span>}
+                    </td>
+                    <td className="py-3 px-2 font-mono text-cyan-500">
                       {p.verifiedHours ?? 0} hrs
                     </td>
-                    <td className="py-3 px-3 font-semibold text-emerald-500">
+                    <td className="py-3 px-2 font-semibold text-emerald-500">
                       {p.approvedCredits > 0 ? `${p.approvedCredits} Cr` : "Pending"}
                     </td>
-                    <td className="py-3 px-3">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${p.status === "EXECUTED" ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500" : "bg-amber-500/15 border border-amber-500/30 text-amber-500"}`}>
+                    <td className="py-3 px-2">
+                      <span className={`inline-block max-w-full truncate px-2 py-0.5 rounded text-[10px] font-bold ${p.status === "EXECUTED" ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500" : "bg-amber-500/15 border border-amber-500/30 text-amber-500"}`}>
                         {p.status}
                       </span>
                     </td>
@@ -362,32 +385,40 @@ export default function CoordinatorDashboard() {
 
         {/* Supervisor Assignment Action Area */}
         <div className="mt-4 p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)]">
-          <h3 className="text-xs font-bold text-[var(--wl-text-secondary)] uppercase tracking-wider mb-2">Assign Academic Supervisor to Placement</h3>
+          <h3 className="text-xs font-bold text-[var(--wl-text-secondary)] uppercase tracking-wider mb-2">
+            Assign Academic &amp; Industry Supervisors to Placement
+          </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full md:table-fixed text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] text-[11px]">
-                  <th className="py-2 px-3">Student Placement</th>
-                  <th className="py-2 px-3">Current Supervisor</th>
-                  <th className="py-2 px-3">Action</th>
+                  <th className="py-2 px-2.5 md:w-[22%]">Student Placement</th>
+                  <th className="py-2 px-2.5 md:w-[16%]">Faculty Supervisor</th>
+                  <th className="py-2 px-2.5 md:w-[22%]">Academic Action</th>
+                  <th className="py-2 px-2.5 md:w-[17%]">Industry Supervisor</th>
+                  <th className="py-2 px-2.5 md:w-[23%]">Industry Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#262e38]">
                 {placements.map((p) => (
-                  <tr key={p._id}>
-                    <td className="py-2.5 px-3">
-                      <span className="font-semibold text-[var(--wl-text)]">{p.studentId?.name}</span> ({p.employerId?.organisationName || "Partner"})
+                  <tr key={p._id} data-agreement-id={p._id}>
+                    <td className="py-2.5 px-2.5 break-words">
+                      <span className="font-semibold text-[var(--wl-text)] block">{p.studentId?.name}</span>
+                      <span className="text-[11px] text-[var(--wl-text-muted)]">
+                        {p.employerId?.organisationName || p.employerId?.companyName || "Partner"} &bull; {p.status}
+                      </span>
                     </td>
-                    <td className="py-2.5 px-3 text-[var(--wl-text-secondary)]">
+                    <td className="py-2.5 px-2.5 text-[var(--wl-text-secondary)] break-words">
                       {p.facultySupervisorId?.name || <span className="text-rose-500 font-semibold">Unassigned</span>}
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-2.5">
                       {assigningId === p._id ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <select
+                            aria-label="Select faculty supervisor"
                             value={selectedFaculty}
                             onChange={(e) => setSelectedFaculty(e.target.value)}
-                            className="bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs"
+                            className="bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs max-w-full"
                           >
                             <option value="">Select Faculty...</option>
                             {facultyList.map((f) => (
@@ -432,6 +463,75 @@ export default function CoordinatorDashboard() {
                         </button>
                       )}
                     </td>
+                    <td className="py-2.5 px-2.5 text-[var(--wl-text-secondary)] break-words">
+                      {p.industrySupervisorId ? (
+                        <div>
+                          <span className="font-semibold text-emerald-400 block">{p.industrySupervisorId.name}</span>
+                          <span className="text-[10px] font-mono text-[var(--wl-text-muted)] block">
+                            {p.industrySupervisorId.uid || p.industrySupervisorId.email}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-amber-500 font-semibold">Unassigned</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2.5">
+                      {p.status !== "EXECUTED" ? (
+                        <span className="inline-block px-2 py-1 rounded text-[10px] font-semibold bg-[var(--wl-surface-alt)] text-[var(--wl-text-subtle)] border border-[var(--wl-border)]">
+                          Requires EXECUTED ({p.status})
+                        </span>
+                      ) : assigningIndustryId === p._id ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            aria-label="Select industry supervisor"
+                            value={selectedIndustrySupervisor}
+                            onChange={(e) => setSelectedIndustrySupervisor(e.target.value)}
+                            className="bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs max-w-full"
+                          >
+                            <option value="">Select Industry Supervisor...</option>
+                            {industrySupervisors.map((sup) => (
+                              <option key={sup._id} value={sup._id}>
+                                {sup.name} ({sup.uid || sup.email})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            data-action="confirm-industry-supervisor"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAssignIndustrySupervisor(p._id);
+                            }}
+                            className="px-2.5 py-1 bg-[#FF7900] hover:bg-[#FF8C24] text-white font-semibold rounded text-xs cursor-pointer"
+                          >
+                            Confirm Industry
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAssigningIndustryId(null);
+                              setSelectedIndustrySupervisor("");
+                            }}
+                            className="px-2 py-1 bg-[var(--wl-surface-alt)] hover:bg-[var(--wl-surface-alt)] text-[var(--wl-text-secondary)] rounded text-xs cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setAssigningIndustryId(p._id);
+                            setSelectedIndustrySupervisor(p.industrySupervisorId?._id || "");
+                          }}
+                          className="px-2.5 py-1 bg-[var(--wl-surface-alt)] hover:bg-[var(--wl-surface-alt)] border border-[#FF7900]/40 text-[#FF7900] rounded text-xs font-semibold cursor-pointer"
+                        >
+                          {p.industrySupervisorId ? "Change Industry Supervisor" : "Assign Industry Supervisor"}
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -462,7 +562,9 @@ export default function CoordinatorDashboard() {
             <div key={agr._id} className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
                 <span className="font-semibold text-[var(--wl-text)] text-sm">{agr.studentId?.name} ↔ {agr.employerId?.organisationName || agr.employerId?.companyName || "Employer"}</span>
-                <span className="text-xs text-[var(--wl-text-muted)] block mt-0.5">Template: {agr.templateVersion || "v1.0-NEP2020"} | Supervisor: {agr.facultySupervisorId?.name || "Pending"}</span>
+                <span className="text-xs text-[var(--wl-text-muted)] block mt-0.5">
+                  Template: {agr.templateVersion || "v1.0-NEP2020"} | Faculty: {agr.facultySupervisorId?.name || "Pending"} | Industry: {agr.industrySupervisorId?.name || "Unassigned"}
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-1.5 text-[11px]">
@@ -472,7 +574,8 @@ export default function CoordinatorDashboard() {
                       className={`px-2 py-0.5 rounded text-[10px] font-bold ${sig.status === "SIGNED" ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30" : "bg-[var(--wl-surface-alt)] text-[var(--wl-text-muted)]"}`}
                       title={`${sig.signerRole}: ${sig.status}`}
                     >
-                      {sig.signerRole === "STUDENT" ? "Student ✓" : sig.signerRole === "EMPLOYER_ADMIN" ? "Employer ✓" : "Faculty ✓"}
+                      {sig.signerRole === "STUDENT" ? "Student" : sig.signerRole === "EMPLOYER_ADMIN" ? "Employer" : "Faculty"}{" "}
+                      {sig.status === "SIGNED" ? "✓" : "· Pending"}
                     </span>
                   ))}
                 </div>

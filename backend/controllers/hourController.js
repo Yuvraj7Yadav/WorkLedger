@@ -3,6 +3,10 @@ const HourLog = require("../models/HourLog");
 const HourVerification = require("../models/HourVerification");
 const Agreement = require("../models/Agreement");
 const AuditEntry = require("../models/AuditEntry");
+const {
+    buildIndustrySupervisorAgreementQuery,
+    isIndustrySupervisorAuthorizedForAgreement
+} = require("../utils/supervisorScope");
 
 /**
  * POST /api/hours
@@ -201,9 +205,15 @@ async function getPendingHourLogs(req, res) {
     try {
         let agreementQuery = {};
 
-        // If faculty supervisor, limit to agreements they supervise
+        // Scope pending logs strictly to agreements the caller is authorized to supervise
         if (req.user.role === "FACULTY_SUPERVISOR") {
             agreementQuery.facultySupervisorId = req.user._id;
+        } else if (req.user.role === "INDUSTRY_SUPERVISOR") {
+            agreementQuery = buildIndustrySupervisorAgreementQuery(req.user);
+        } else if (req.user.role === "HOD") {
+            const User = require("../models/User");
+            const deptStudents = await User.find({ department: req.user.department, role: "STUDENT" }).select("_id");
+            agreementQuery.studentId = { $in: deptStudents.map((s) => s._id) };
         }
 
         const agreements = await Agreement.find(agreementQuery).select("_id");
@@ -320,24 +330,28 @@ async function verifyHourLog(req, res) {
             });
         }
 
+        // Authorization check MUST run before state checks so unauthorized actors never probe log status
+        const isFaculty =
+            req.user.role === "FACULTY_SUPERVISOR" &&
+            hourLog.agreementId?.facultySupervisorId &&
+            hourLog.agreementId.facultySupervisorId.toString() === req.user._id.toString();
+        const isAuthorizedIndustrySupervisor =
+            req.user.role === "INDUSTRY_SUPERVISOR" &&
+            isIndustrySupervisorAuthorizedForAgreement(req.user, hourLog.agreementId);
+        const isElevated = ["INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN"].includes(req.user.role);
+
+        if (!isFaculty && !isAuthorizedIndustrySupervisor && !isElevated) {
+            return res.status(403).json({
+                success: false,
+                message: "Forbidden: You are not authorized to verify hour logs for this student."
+            });
+        }
+
         // Prevent modification of already verified logs
         if (hourLog.status === "VERIFIED") {
             return res.status(400).json({
                 success: false,
                 message: "This hour log has already been verified and locked against tampering."
-            });
-        }
-
-        // Authorization check: Must be supervisor, faculty, coordinator, or admin
-        const isFaculty =
-            hourLog.agreementId?.facultySupervisorId &&
-            hourLog.agreementId.facultySupervisorId.toString() === req.user._id.toString();
-        const isElevated = ["INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN", "INDUSTRY_SUPERVISOR"].includes(req.user.role);
-
-        if (!isFaculty && !isElevated) {
-            return res.status(403).json({
-                success: false,
-                message: "Forbidden: You are not authorized to verify hour logs for this student."
             });
         }
 

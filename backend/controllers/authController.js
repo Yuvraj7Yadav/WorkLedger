@@ -39,10 +39,10 @@ async function requestDemoVerificationCode(req, res) {
         const { registrationNumber } = req.body;
         const trimmed = (registrationNumber || "").trim();
 
-        if (!/^124\d{5}$/.test(trimmed)) {
+        if (!/^12[45]\d{5}$/.test(trimmed)) {
             return res.status(400).json({
                 success: false,
-                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 (e.g. 12429384)."
+                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12429384)."
             });
         }
 
@@ -121,10 +121,10 @@ async function lookupDemoStudent(req, res) {
         const { registrationNumber } = req.params;
         const trimmed = (registrationNumber || "").trim();
 
-        if (!/^124\d{5}$/.test(trimmed)) {
+        if (!/^12[45]\d{5}$/.test(trimmed)) {
             return res.status(400).json({
                 success: false,
-                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 (e.g. 12429384)."
+                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12429384)."
             });
         }
 
@@ -224,10 +224,10 @@ async function initiateStudentVerification(req, res) {
             });
         }
 
-        if (!/^124\d{5}$/.test(trimmed)) {
+        if (!/^12[45]\d{5}$/.test(trimmed)) {
             return res.status(400).json({
                 success: false,
-                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 (e.g. 12429384)."
+                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12429384)."
             });
         }
 
@@ -387,10 +387,10 @@ async function verifyStudentOtp(req, res) {
             });
         }
 
-        if (!/^124\d{5}$/.test(trimmedReg)) {
+        if (!/^12[45]\d{5}$/.test(trimmedReg)) {
             return res.status(400).json({
                 success: false,
-                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124."
+                message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 or 125."
             });
         }
 
@@ -619,10 +619,10 @@ async function signup(req, res) {
         const candidateToken = (req.body.verificationToken || "").trim();
 
         if (assignedRole === "STUDENT") {
-            if (!candidateRegNo || !/^124\d{5}$/.test(candidateRegNo)) {
+            if (!candidateRegNo || !/^12[45]\d{5}$/.test(candidateRegNo)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 (e.g. 12429384)."
+                    message: "Validation Error: Registration number must be an 8-digit numeric string starting with 124 or 125 (e.g. 12429384)."
                 });
             }
 
@@ -877,7 +877,7 @@ async function getMe(req, res) {
         const permissions = ROLE_PERMISSIONS[user.role] || [];
 
         let demoAcademicRecord = null;
-        if (user.role === "STUDENT" && user.universityId && /^124\d{5}$/.test(user.universityId)) {
+        if (user.role === "STUDENT" && user.universityId && /^12[45]\d{5}$/.test(user.universityId)) {
             try {
                 const conn = await getDemoConnection();
                 const DemoStudent = getDemoStudentModel(conn);
@@ -933,7 +933,7 @@ async function updateProfile(req, res) {
                     message: "Security Error: University registration number cannot be altered on an existing account."
                 });
             }
-            if (user.universityId && /^124\d{5}$/.test(user.universityId)) {
+            if (user.universityId && /^12[45]\d{5}$/.test(user.universityId)) {
                 if (department !== undefined && department.trim() !== user.department) {
                     return res.status(403).json({
                         success: false,

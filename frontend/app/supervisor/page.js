@@ -33,10 +33,12 @@ export default function SupervisorDashboard() {
 
   const [pendingHours, setPendingHours] = useState([]);
   const [agreements, setAgreements] = useState([]);
+  const [submittedEvaluations, setSubmittedEvaluations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [verifyingId, setVerifyingId] = useState(null);
   const [remarks, setRemarks] = useState({});
   const [actionAlert, setActionAlert] = useState(null);
+  const [evalFeedback, setEvalFeedback] = useState(null);
 
   // Evaluation Form state
   const [evalForm, setEvalForm] = useState({
@@ -90,10 +92,11 @@ export default function SupervisorDashboard() {
     let isMounted = true;
     async function fetchSupervisorData() {
       try {
-        const [statsRes, hoursRes, agreementsRes] = await Promise.all([
+        const [statsRes, hoursRes, agreementsRes, evalsRes] = await Promise.all([
           api.get("/api/dashboard/stats").catch(() => null),
           api.get("/api/hours/pending").catch(() => null),
-          api.get("/api/agreements/my").catch(() => null)
+          api.get("/api/agreements/my").catch(() => null),
+          api.get("/api/evaluations/supervisor").catch(() => null)
         ]);
 
         if (isMounted) {
@@ -106,6 +109,9 @@ export default function SupervisorDashboard() {
                 agreementId: prev.agreementId || agreementsRes.agreements[0]._id
               }));
             }
+          }
+          if (evalsRes?.evaluations) {
+            setSubmittedEvaluations(evalsRes.evaluations);
           }
           if (hoursRes?.pendingLogs) {
             setPendingHours(hoursRes.pendingLogs);
@@ -132,15 +138,17 @@ export default function SupervisorDashboard() {
 
   const refreshData = async () => {
     try {
-      const [statsRes, hoursRes, agreementsRes] = await Promise.all([
+      const [statsRes, hoursRes, agreementsRes, evalsRes] = await Promise.all([
         api.get("/api/dashboard/stats").catch(() => null),
         api.get("/api/hours/pending").catch(() => null),
-        api.get("/api/agreements/my").catch(() => null)
+        api.get("/api/agreements/my").catch(() => null),
+        api.get("/api/evaluations/supervisor").catch(() => null)
       ]);
 
       if (statsRes?.stats) setStats(statsRes.stats);
       if (hoursRes?.pendingLogs) setPendingHours(hoursRes.pendingLogs);
       if (agreementsRes?.agreements) setAgreements(agreementsRes.agreements);
+      if (evalsRes?.evaluations) setSubmittedEvaluations(evalsRes.evaluations);
     } catch (err) {
       console.error("Failed to refresh supervisor data:", err);
     }
@@ -178,29 +186,90 @@ export default function SupervisorDashboard() {
     }
   };
 
+  const evaluationByAgreementId = React.useMemo(() => {
+    const map = new Map();
+    submittedEvaluations.forEach((ev) => {
+      const id = String(ev.agreementId?._id || ev.agreementId || "");
+      if (id && !map.has(id)) {
+        map.set(id, ev);
+      }
+    });
+    return map;
+  }, [submittedEvaluations]);
+
+  const selectedEvaluation = React.useMemo(() => {
+    if (!evalForm.agreementId) return null;
+    const ev = evaluationByAgreementId.get(String(evalForm.agreementId));
+    if (!ev) return null;
+    return ["SUBMITTED", "COMPLETED"].includes(ev.status) ? ev : null;
+  }, [evaluationByAgreementId, evalForm.agreementId]);
+
   const handleEvalSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmittingEval) return;
+
     if (!evalForm.agreementId) {
-      alert("Agreement ID is required for performance evaluation.");
+      setEvalFeedback({
+        type: "error",
+        text: "Please select a student placement agreement before submitting an evaluation."
+      });
+      return;
+    }
+
+    if (selectedEvaluation) {
+      setEvalFeedback({
+        type: "error",
+        text: `An evaluation has already been submitted for this agreement (Score: ${selectedEvaluation.score}/100).`
+      });
+      return;
+    }
+
+    const numericScore = Number(evalForm.score);
+    if (evalForm.score === "" || Number.isNaN(numericScore) || numericScore < 0 || numericScore > 100) {
+      setEvalFeedback({
+        type: "error",
+        text: "Please enter a valid performance score between 0 and 100."
+      });
       return;
     }
 
     try {
       setIsSubmittingEval(true);
-      await api.post("/api/evaluations", {
+      setEvalFeedback(null);
+      const res = await api.post("/api/evaluations", {
         agreementId: evalForm.agreementId,
-        score: Number(evalForm.score),
+        score: numericScore,
         remarks: evalForm.remarks,
         status: "COMPLETED"
       });
+
+      if (res?.evaluation) {
+        setSubmittedEvaluations((prev) => {
+          const filtered = prev.filter((item) => item._id !== res.evaluation._id);
+          return [res.evaluation, ...filtered];
+        });
+      }
+
+      const successText = `Student evaluation submitted and recorded (Score: ${numericScore}/100).`;
+      setEvalFeedback({
+        type: "success",
+        text: successText
+      });
       setActionAlert({
         type: "success",
-        text: "Student evaluation score & feedback submitted successfully!"
+        text: successText
       });
       setEvalForm((prev) => ({ ...prev, remarks: "" }));
       await refreshData();
     } catch (err) {
-      alert(err.message || "Failed to submit evaluation.");
+      const errorText = err.message || "Failed to submit evaluation.";
+      setEvalFeedback({
+        type: "error",
+        text: errorText
+      });
+      if (err.status === 409) {
+        await refreshData();
+      }
     } finally {
       setIsSubmittingEval(false);
     }
@@ -357,44 +426,62 @@ export default function SupervisorDashboard() {
                   <th className="py-3 px-3">University ID</th>
                   <th className="py-3 px-3">Agreement / Role</th>
                   <th className="py-3 px-3">Placement Status</th>
+                  <th className="py-3 px-3">Evaluation</th>
                   <th className="py-3 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#262e38]">
-                {assignedStudents.map(({ student, agreement, status }) => (
-                  <tr key={student._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
-                    <td className="py-3 px-3">
-                      <div className="font-semibold text-[var(--wl-text)]">{student.name}</div>
-                      <div className="text-[var(--wl-text-muted)] text-[11px]">{student.email}</div>
-                    </td>
-                    <td className="py-3 px-3 font-mono text-[var(--wl-text-secondary)]">
-                      {student.studentId || student.universityId || "N/A"}
-                    </td>
-                    <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
-                      {agreement?.offerId?.opportunityId?.title || agreement?.templateVersion || "Industrial Training"}
-                    </td>
-                    <td className="py-3 px-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
-                        {status || "ACTIVE"}
-                      </span>
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (agreement?._id) {
-                            setEvalForm((prev) => ({ ...prev, agreementId: agreement._id }));
-                          }
-                          navigateToSection("evaluations");
-                        }}
-                        className="px-2.5 py-1 text-[11px] font-semibold bg-purple-500/15 hover:bg-purple-500/15 text-purple-500 border border-purple-500/30 rounded-lg transition-colors cursor-pointer"
-                      >
-                        Evaluate
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {assignedStudents.map(({ student, agreement, status }) => {
+                  const existingEval = agreement?._id ? evaluationByAgreementId.get(String(agreement._id)) : null;
+                  return (
+                    <tr key={student._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
+                      <td className="py-3 px-3">
+                        <div className="font-semibold text-[var(--wl-text)]">{student.name}</div>
+                        <div className="text-[var(--wl-text-muted)] text-[11px]">{student.email}</div>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[var(--wl-text-secondary)]">
+                        {student.studentId || student.universityId || "N/A"}
+                      </td>
+                      <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
+                        {agreement?.offerId?.opportunityId?.title || agreement?.templateVersion || "Industrial Training"}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                          {status || "ACTIVE"}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        {existingEval && ["SUBMITTED", "COMPLETED"].includes(existingEval.status) ? (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                            Submitted ({existingEval.score}/100)
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            Pending
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (agreement?._id) {
+                              setEvalForm((prev) => ({ ...prev, agreementId: agreement._id }));
+                            }
+                            setEvalFeedback(null);
+                            navigateToSection("evaluations");
+                          }}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 text-purple-400 border border-purple-500/30 rounded-lg transition-colors cursor-pointer"
+                        >
+                          {existingEval && ["SUBMITTED", "COMPLETED"].includes(existingEval.status)
+                            ? "View Evaluation"
+                            : "Evaluate"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -545,80 +632,169 @@ export default function SupervisorDashboard() {
             : "bg-[var(--wl-surface)] border-[var(--wl-border)]"
         }`}
       >
-        <h2 className="text-base font-bold text-[var(--wl-text)] mb-1">Submit Student Performance Evaluation</h2>
-        <p className="text-xs text-[var(--wl-text-muted)] mb-4">Record official workplace rubric scores for academic credit validation</p>
-
-        <form onSubmit={handleEvalSubmit} className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] rounded-xl p-5 text-xs space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
-                Agreement / Student Mentee *
-              </label>
-              {agreements.length > 0 ? (
-                <select
-                  required
-                  value={evalForm.agreementId}
-                  onChange={(e) => setEvalForm((prev) => ({ ...prev, agreementId: e.target.value }))}
-                  className="w-full px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)] focus:outline-none focus:border-purple-500"
-                >
-                  <option value="">Select student placement agreement</option>
-                  {agreements.map((a) => (
-                    <option key={a._id} value={a._id}>
-                      {a.studentId?.name || "Student"} — {a.offerId?.opportunityId?.title || "Internship"} ({a._id.slice(-6)})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  required
-                  placeholder="Enter Agreement ID"
-                  value={evalForm.agreementId}
-                  onChange={(e) => setEvalForm((prev) => ({ ...prev, agreementId: e.target.value }))}
-                  className="w-full px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)]"
-                />
-              )}
-            </div>
-
-            <div>
-              <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
-                Performance Score (0 - 100) *
-              </label>
-              <input
-                type="number"
-                required
-                min="0"
-                max="100"
-                value={evalForm.score}
-                onChange={(e) => setEvalForm((prev) => ({ ...prev, score: e.target.value }))}
-                className="w-full px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)]"
-              />
-            </div>
-          </div>
-
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
           <div>
-            <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
-              Mentor Evaluation Feedback & Assessment
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Detail technical competence, attendance diligence, problem solving, and workplace conduct..."
-              value={evalForm.remarks}
-              onChange={(e) => setEvalForm((prev) => ({ ...prev, remarks: e.target.value }))}
-              className="w-full px-3.5 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)]"
-            />
+            <h2 className="text-base font-bold text-[var(--wl-text)] mb-1">Student Performance Evaluation</h2>
+            <p className="text-xs text-[var(--wl-text-muted)]">Record official workplace rubric scores for academic credit validation</p>
           </div>
+          {submittedEvaluations.length > 0 && (
+            <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 self-start sm:self-auto">
+              {submittedEvaluations.length} Submitted
+            </span>
+          )}
+        </div>
 
-          <div className="flex justify-end pt-2">
+        {evalFeedback && (
+          <div
+            className={`mb-4 p-3.5 rounded-xl border flex justify-between items-center text-xs ${
+              evalFeedback.type === "error"
+                ? "bg-rose-500/15 border-rose-500/30 text-rose-400"
+                : "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+            }`}
+          >
+            <span>{evalFeedback.text}</span>
             <button
-              type="submit"
-              disabled={isSubmittingEval}
-              className="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-lg transition-colors disabled:opacity-50"
+              type="button"
+              onClick={() => setEvalFeedback(null)}
+              className="uppercase font-bold ml-3 cursor-pointer"
             >
-              {isSubmittingEval ? "Saving Evaluation..." : "Submit Performance Evaluation"}
+              Dismiss
             </button>
           </div>
-        </form>
+        )}
+
+        <div className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] rounded-xl p-5 text-xs space-y-4">
+          <div>
+            <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
+              Agreement / Student Mentee *
+            </label>
+            {agreements.length > 0 ? (
+              <select
+                required
+                value={evalForm.agreementId}
+                onChange={(e) => {
+                  setEvalForm((prev) => ({ ...prev, agreementId: e.target.value }));
+                  setEvalFeedback(null);
+                }}
+                className="w-full px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)] focus:outline-none focus:border-purple-500"
+              >
+                <option value="">Select student placement agreement</option>
+                {agreements.map((a) => {
+                  const ev = evaluationByAgreementId.get(String(a._id));
+                  const submittedSuffix = ev && ["SUBMITTED", "COMPLETED"].includes(ev.status)
+                    ? ` [Submitted — ${ev.score}/100]`
+                    : "";
+                  return (
+                    <option key={a._id} value={a._id}>
+                      {a.studentId?.name || "Student"} — {a.offerId?.opportunityId?.title || "Internship"} ({a._id.slice(-6)}){submittedSuffix}
+                    </option>
+                  );
+                })}
+              </select>
+            ) : (
+              <input
+                type="text"
+                required
+                placeholder="Enter Agreement ID"
+                value={evalForm.agreementId}
+                onChange={(e) => {
+                  setEvalForm((prev) => ({ ...prev, agreementId: e.target.value }));
+                  setEvalFeedback(null);
+                }}
+                className="w-full px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)]"
+              />
+            )}
+          </div>
+
+          {selectedEvaluation ? (
+            <div className="rounded-xl bg-[var(--wl-surface)] border border-emerald-500/30 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--wl-border)] pb-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                    Evaluation {selectedEvaluation.status}
+                  </span>
+                  <h3 className="text-sm font-bold text-[var(--wl-text)] mt-1.5">
+                    {selectedEvaluation.studentId?.name || "Student"}{" "}
+                    {selectedEvaluation.agreementId?.employerId?.organisationName
+                      ? `— ${selectedEvaluation.agreementId.employerId.organisationName}`
+                      : ""}
+                  </h3>
+                  {selectedEvaluation.rubricId?.name && (
+                    <p className="text-[11px] text-[var(--wl-text-muted)] mt-0.5">
+                      Rubric: {selectedEvaluation.rubricId.name}
+                    </p>
+                  )}
+                </div>
+                <div className="text-left sm:text-right shrink-0">
+                  <div className="text-2xl font-extrabold text-emerald-500">
+                    {selectedEvaluation.score} <span className="text-xs font-normal text-[var(--wl-text-muted)]">/ 100</span>
+                  </div>
+                  <div className="text-[10px] text-[var(--wl-text-subtle)]">
+                    Submitted{" "}
+                    {selectedEvaluation.createdAt
+                      ? new Date(selectedEvaluation.createdAt).toLocaleString()
+                      : "recently"}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-[10px] uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1">
+                  Mentor Feedback & Assessment
+                </span>
+                <p className="p-3 rounded-lg bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text-secondary)] italic">
+                  {selectedEvaluation.remarks ? `“${selectedEvaluation.remarks}”` : "No written feedback provided."}
+                </p>
+              </div>
+
+              <p className="text-[11px] text-[var(--wl-text-muted)]">
+                This workplace evaluation has been saved and locked against accidental duplicate submission.
+              </p>
+            </div>
+          ) : (
+            <form onSubmit={handleEvalSubmit} className="space-y-4">
+              <div>
+                <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
+                  Performance Score (0 - 100) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  max="100"
+                  disabled={isSubmittingEval}
+                  value={evalForm.score}
+                  onChange={(e) => setEvalForm((prev) => ({ ...prev, score: e.target.value }))}
+                  className="w-full sm:w-64 px-3 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)] disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="block uppercase font-bold text-[var(--wl-text-muted)] tracking-wider mb-1.5">
+                  Mentor Evaluation Feedback & Assessment
+                </label>
+                <textarea
+                  rows={3}
+                  disabled={isSubmittingEval}
+                  placeholder="Detail technical competence, attendance diligence, problem solving, and workplace conduct..."
+                  value={evalForm.remarks}
+                  onChange={(e) => setEvalForm((prev) => ({ ...prev, remarks: e.target.value }))}
+                  className="w-full px-3.5 py-2 bg-[var(--wl-surface)] border border-[var(--wl-border)] rounded-lg text-[var(--wl-text)] disabled:opacity-60"
+                />
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="submit"
+                  disabled={isSubmittingEval || !evalForm.agreementId}
+                  className="px-5 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmittingEval ? "Saving Evaluation..." : "Submit Performance Evaluation"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </div>
   );

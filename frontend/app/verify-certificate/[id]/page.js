@@ -13,6 +13,7 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
 
   const [loading, setLoading] = useState(Boolean(certId));
   const [certData, setCertData] = useState(null);
+  const [revokedCertData, setRevokedCertData] = useState(null);
   const [error, setError] = useState(certId ? "" : "No certificate identifier provided.");
   const [copied, setCopied] = useState(false);
   const [searchInput, setSearchInput] = useState("");
@@ -20,6 +21,10 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
   useEffect(() => {
     if (!certId) return;
     let isMounted = true;
+    setLoading(true);
+    setCertData(null);
+    setRevokedCertData(null);
+    setError("");
 
     async function fetchVerification() {
       try {
@@ -28,8 +33,16 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
         const data = await res.json();
 
         if (isMounted) {
-          if (res.ok && data.success && data.isValid) {
+          if (res.ok && data.success && data.isValid && data.certificate) {
             setCertData(data.certificate);
+          } else if (data.isRevoked || data.certificate?.status === "REVOKED") {
+            setRevokedCertData(
+              data.certificate || {
+                certificateNumber: certId,
+                status: "REVOKED",
+                revocationReason: data.message || "Revoked by institutional authority.",
+              }
+            );
           } else {
             setError(data.message || "This certificate could not be authenticated on the official WorkLedger registry.");
           }
@@ -92,6 +105,114 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
             <div className="w-12 h-12 border-3 border-[#FF7900] border-t-transparent rounded-full animate-spin mb-4"></div>
             <h2 className="text-lg font-bold text-[var(--wl-text)] mb-1">Authenticating Credential...</h2>
             <p className="text-xs text-[var(--wl-text-muted)]">Querying official WorkLedger academic registry for {certId}</p>
+          </div>
+        ) : revokedCertData ? (
+          <div className="bg-[var(--wl-surface)] border border-red-500/50 rounded-2xl shadow-2xl overflow-hidden">
+            {/* Revoked Warning Banner */}
+            <div className="bg-red-950/35 border-b border-red-500/40 px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-red-500/20 border border-red-500/50 flex items-center justify-center text-red-400 shrink-0">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold tracking-widest text-red-400 block">
+                    INVALIDATED CREDENTIAL NOTICE
+                  </span>
+                  <h1 className="text-base sm:text-lg font-extrabold text-red-400">
+                    REVOKED CERTIFICATE
+                  </h1>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-[var(--wl-recessed)] text-[#FF8C24] border border-red-500/40">
+                  {revokedCertData.certificateNumber || certId}
+                </span>
+                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase bg-red-500/20 text-red-400 border border-red-500/50">
+                  REVOKED
+                </span>
+              </div>
+            </div>
+
+            <div className="p-6 sm:p-8 space-y-5">
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-center">
+                <p className="text-sm font-bold text-red-400">
+                  This certificate has been officially revoked and is no longer valid.
+                </p>
+                <p className="text-xs text-[var(--wl-text-muted)] mt-1">
+                  It cannot be used to claim internship completion or academic credit verification.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)]">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-red-400 block mb-1">
+                    Revoked On
+                  </span>
+                  <span className="text-sm font-bold text-[var(--wl-text)]">
+                    {revokedCertData.revokedAt
+                      ? new Date(revokedCertData.revokedAt).toLocaleString("en-GB", {
+                          day: "numeric",
+                          month: "long",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "Date recorded on institutional ledger"}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)]">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-red-400 block mb-1">
+                    Official Revocation Reason
+                  </span>
+                  <span className="text-sm font-semibold text-[var(--wl-text)]">
+                    {revokedCertData.revocationReason || "Revoked by institutional authority."}
+                  </span>
+                </div>
+              </div>
+
+              {(revokedCertData.studentName || revokedCertData.internshipTitle || revokedCertData.employerName) && (
+                <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-xs space-y-1 text-[var(--wl-text-muted)]">
+                  <p className="text-[10px] uppercase font-bold tracking-wider text-[var(--wl-text-subtle)] mb-1">
+                    Historical Record Reference
+                  </p>
+                  {revokedCertData.studentName && (
+                    <p>
+                      Recipient: <span className="text-[var(--wl-text)] font-semibold">{revokedCertData.studentName}</span>
+                    </p>
+                  )}
+                  {revokedCertData.internshipTitle && (
+                    <p>
+                      Program: <span className="text-[var(--wl-text)]">{revokedCertData.internshipTitle}</span>
+                    </p>
+                  )}
+                  {revokedCertData.employerName && (
+                    <p>
+                      Partner Organization: <span className="text-[var(--wl-text)]">{revokedCertData.employerName}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <form onSubmit={handleSearchSubmit} className="pt-2 border-t border-[var(--wl-border)] flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Verify another certificate (e.g. WL-2026-XXXXXX)"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text)] text-sm focus:outline-none focus:border-[#FF7900] uppercase"
+                />
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#FF7900] hover:bg-[#FF8C24] text-white text-sm font-semibold transition cursor-pointer"
+                >
+                  Verify
+                </button>
+              </form>
+            </div>
           </div>
         ) : error || !certData ? (
           <div className="bg-[var(--wl-surface)] border border-red-500/30 rounded-2xl p-8 sm:p-10 shadow-2xl text-center">
@@ -183,6 +304,19 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
                 <p className="text-xs text-[var(--wl-text-muted)] mt-1">
                   Partner Organization: <span className="text-[var(--wl-text)] font-semibold">{certData.employerName}</span>
                 </p>
+                {(certData.startDate || certData.endDate) && (
+                  <p className="text-xs text-[var(--wl-text-muted)] mt-1">
+                    Internship Period:{" "}
+                    <span className="text-[var(--wl-text)] font-medium">
+                      {certData.startDate
+                        ? new Date(certData.startDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })
+                        : "N/A"}
+                      {certData.endDate
+                        ? ` to ${new Date(certData.endDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`
+                        : ""}
+                    </span>
+                  </p>
+                )}
               </div>
 
               {/* Verified Metrics Grid */}
@@ -209,7 +343,7 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
 
                 <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-center">
                   <span className="text-2xl font-black text-[var(--wl-text)] block">
-                    {certData.evaluationScore > 0 ? `${certData.evaluationScore}/100` : "Pass"}
+                    {certData.evaluationScore > 0 ? `${certData.evaluationScore}/100` : "Evaluated"}
                   </span>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--wl-text-muted)] mt-1 block">
                     Evaluation Score
@@ -223,10 +357,10 @@ export default function VerifyCertificateDetailPage({ params: paramsPromise }) {
                 <div>
                   <p>
                     <span className="font-semibold text-[var(--wl-text)]">Issued On:</span>{" "}
-                    {new Date(certData.issuedAt).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "long",
+                    {new Date(certData.issuedAt).toLocaleDateString("en-GB", {
                       day: "numeric",
+                      month: "long",
+                      year: "numeric",
                     })}
                   </p>
                   <p className="mt-0.5">

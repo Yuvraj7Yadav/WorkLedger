@@ -8,7 +8,8 @@ const {
     getAllCertificates,
     getCertificateStats,
     downloadCertificate,
-    verifyCertificatePublic
+    verifyCertificatePublic,
+    revokeCertificate
 } = require("../controllers/certificateController");
 
 const User = require("../models/User");
@@ -71,6 +72,13 @@ router.post(
     "/issue",
     authorize("ADMIN", "INTERNSHIP_COORDINATOR"),
     issueCertificate
+);
+
+// Certificate revocation (Admin and Coordinator only)
+router.patch(
+    "/:id/revoke",
+    authorize("ADMIN", "INTERNSHIP_COORDINATOR"),
+    revokeCertificate
 );
 
 // All issued certificates directory

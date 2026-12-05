@@ -493,7 +493,7 @@ export default function EmployerDashboard() {
               const stipendDisplay =
                 opp.stipend?.amount > 0
                   ? `₹${Number(opp.stipend.amount).toLocaleString("en-IN")}/${
-                      opp.stipend.frequency === "LUMPSUM" ? "total" : "mo"
+                      (opp.stipend.frequency || opp.stipend.period) === "LUMPSUM" ? "total" : "mo"
                     }`
                   : "Unpaid";
 
@@ -518,6 +518,11 @@ export default function EmployerDashboard() {
                       <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-[var(--wl-surface)] text-[var(--wl-text-secondary)] border border-[var(--wl-border)]">
                         {opp.type === "APPRENTICESHIP" ? "AEDP Apprenticeship" : opp.type}
                       </span>
+                      {opp.locationType && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-[#FF7900]/10 text-[var(--wl-accent-text)] border border-[#FF7900]/30">
+                          {opp.locationType === "ON_SITE" ? "On-Site" : opp.locationType === "HYBRID" ? "Hybrid" : "Remote"}
+                        </span>
+                      )}
                     </div>
 
                     <h3 className="text-base font-bold text-[var(--wl-text)]">{opp.title}</h3>
@@ -531,8 +536,8 @@ export default function EmployerDashboard() {
                       <span>•</span>
                       <span>
                         Deadline:{" "}
-                        {opp.applicationDeadline
-                          ? new Date(opp.applicationDeadline).toLocaleDateString()
+                        {(opp.applicationDeadline || opp.endDate)
+                          ? new Date(opp.applicationDeadline || opp.endDate).toLocaleDateString()
                           : "None"}
                       </span>
                     </div>
@@ -646,18 +651,28 @@ export default function EmployerDashboard() {
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right">
-                      {agr.status !== "EXECUTED" && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleSignAgreement(agr._id);
-                          }}
-                          className="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-lg text-xs transition-colors cursor-pointer"
-                        >
-                          Sign Contract
-                        </button>
-                      )}
+                      {(() => {
+                        const empSig = agr.signatures?.find((s) => s.signerRole === "EMPLOYER_ADMIN");
+                        const hasEmployerSigned = empSig?.status === "SIGNED";
+                        if (agr.status === "EXECUTED") {
+                          return <span className="text-[11px] font-semibold text-emerald-500">Executed ✓</span>;
+                        }
+                        if (hasEmployerSigned) {
+                          return <span className="text-[11px] font-semibold text-cyan-500">Signed ✓ · Awaiting Others</span>;
+                        }
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSignAgreement(agr._id);
+                            }}
+                            className="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-black font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+                          >
+                            Sign Contract
+                          </button>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}

@@ -29,6 +29,11 @@ const agreementSchema = new mongoose.Schema(
             ref: "User",
             required: true
         },
+        industrySupervisorId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "User",
+            default: null
+        },
         templateVersion: {
             type: String,
             required: true,

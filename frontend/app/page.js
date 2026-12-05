@@ -95,16 +95,28 @@ const TECH_STACK = [
 const STAGES = [
   { stage: "Stage 1", title: "Student Logs Hours", note: "Daily shift narrative" },
   { stage: "Stage 2", title: "Supervisor Verifies", note: "2-Tap confirmation" },
-  { stage: "Stage 3", title: "System Computes", note: "30h = 1 Cr formula" },
-  { stage: "Stage 4", title: "Faculty Approves", note: "Official grade lock", required: true },
+  { stage: "Stage 3", title: "System Computes", note: "NEP Tiers · 60h min = 2 Cr" },
+  {
+    stage: "Stage 4",
+    title: "Faculty Approves",
+    note: "Official grade lock · Required",
+    pendingApproval: true,
+  },
 ];
 
 const CREDIT_TICKS = [
   { hours: 0, label: "0h (Start)", short: "0h" },
   { hours: 60, label: "60h (2 Credits)", short: "60h" },
   { hours: 120, label: "120h (4 Credits)", short: "120h" },
-  { hours: 180, label: "180h (6 Credits)", short: "180h" },
   { hours: 240, label: "240h (8 Credits)", short: "240h" },
+  { hours: 360, label: "360h (12 Credits)", short: "360h" },
+];
+
+const NEP_CREDIT_TIERS = [
+  { minHours: 60, credits: 2 },
+  { minHours: 120, credits: 4 },
+  { minHours: 240, credits: 8 },
+  { minHours: 360, credits: 12 },
 ];
 
 const PROCESS_CARDS = [
@@ -184,9 +196,6 @@ const ROLES = [
   },
 ];
 
-// Shared "half background" band used behind the big display headings.
-const HALF_BAND = "pointer-events-none absolute inset-x-0 top-0 bg-[var(--wl-band)]";
-
 export default function Home() {
   // Mobile navigation drawer toggle
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -194,9 +203,12 @@ export default function Home() {
   // Interactive Credit Mapping Sandbox State
   const [creditHours, setCreditHours] = useState(120);
 
-  // Derived credit values (30 verified hours = 1 credit)
-  const computedCredits = Math.floor(creditHours / 30);
-  const hoursToNextCredit = creditHours % 30 === 0 ? 30 : 30 - (creditHours % 30);
+  // Derived credit values matching backend NEP 2020 credit tiers (min 60h = 2 Credits)
+  const activeTier =
+    [...NEP_CREDIT_TIERS].reverse().find((tier) => creditHours >= tier.minHours) || null;
+  const computedCredits = activeTier ? activeTier.credits : 0;
+  const nextTier = NEP_CREDIT_TIERS.find((tier) => tier.minHours > creditHours) || null;
+  const hoursToNextCredit = nextTier ? nextTier.minHours - creditHours : 0;
 
   return (
     <div className="wl-theme-root min-h-screen bg-[var(--wl-bg)] text-[var(--wl-text)] font-[Inter_Tight,ui-sans-serif,system-ui,sans-serif] flex flex-col antialiased">
@@ -302,11 +314,6 @@ export default function Home() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-4 items-center lg:min-h-[560px]">
             {/* Headline */}
             <div className="lg:col-span-6 relative z-20 pt-14 sm:pt-16 lg:pt-20 lg:pb-20">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF7900]/10 border border-[#FF7900]/30 text-[#FF7900] text-xs font-semibold mb-6">
-                <span className="w-2 h-2 rounded-full bg-[#FF7900] animate-pulse"></span>
-                NEP-Aligned Credit Mapping Architecture
-              </div>
-
               <h1 className="text-[2.75rem] leading-[1.03] sm:text-6xl lg:text-[4.4rem] font-semibold tracking-[-0.02em] text-[var(--wl-hero-text)]">
                 Experience
                 <br />
@@ -362,17 +369,17 @@ export default function Home() {
       {/* ========================================================================= */}
       {/* TECH STACK STRIP                                                          */}
       {/* ========================================================================= */}
-      <section className="bg-[var(--wl-band)] py-10 sm:py-12">
+      <section className="bg-[var(--wl-band)] border-b border-[var(--wl-border)] py-8 sm:py-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <p className="text-center text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.32em] text-[var(--wl-text-muted)]">
+          <p className="text-center text-[10px] font-mono uppercase tracking-[0.28em] text-[var(--wl-text-muted)]">
             {"//"} Powered by the modern web tech stack
           </p>
 
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-x-10 gap-y-6 sm:gap-x-16">
+          <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-y-5 gap-x-6 items-center justify-items-center max-w-5xl mx-auto">
             {TECH_STACK.map((tech) => (
-              <div key={tech.name} className="flex items-center gap-3 text-[var(--wl-text)]">
+              <div key={tech.name} className="flex items-center justify-center gap-2.5 text-[var(--wl-text)]">
                 {tech.icon}
-                <span className="text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.2em] text-[var(--wl-text-muted)] font-semibold">
+                <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[var(--wl-text-muted)] font-semibold">
                   {tech.name}
                 </span>
               </div>
@@ -382,49 +389,44 @@ export default function Home() {
       </section>
 
       {/* ========================================================================= */}
-      {/* "WHAT'S ON THE LEDGER" DISPLAY                                            */}
+      {/* "WHAT'S ON THE LEDGER" + CREDIT ENGINE                                    */}
       {/* ========================================================================= */}
-      <section id="how-it-works" className="relative overflow-hidden py-14 sm:py-20 scroll-mt-20">
-        {/* Half secondary background behind the heading */}
-        <div aria-hidden="true" className={`${HALF_BAND} h-[55%]`} />
-
-        <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <h2 className="font-[Anton] uppercase leading-[0.95] tracking-[-0.01em] text-[12.5vw] sm:text-[10.5vw] lg:text-[8.5rem] xl:text-[9.5rem] text-[#FF7900]">
-            <span className="block">What&apos;s on</span>
-            <span className="block pl-[6%] sm:pl-[10%]">The Ledger</span>
-          </h2>
-        </div>
-      </section>
-
-      {/* ========================================================================= */}
-      {/* CREDIT ENGINE — STAGES + SIMULATOR                                        */}
-      {/* ========================================================================= */}
-      <section className="pb-16 sm:pb-24">
+      <section id="how-it-works" className="bg-[var(--wl-bg)] py-14 sm:py-20 scroll-mt-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-10 sm:mb-12">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface)] mb-4">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FF7900]" />
+              <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[var(--wl-text-muted)] font-semibold">
+                Workflow Architecture
+              </span>
+            </div>
+
+            <h2 className="font-[Anton] uppercase leading-[0.98] tracking-[0.01em] text-4xl sm:text-6xl lg:text-[4.25rem] xl:text-[5rem] text-[#FF7900]">
+              <span className="block">What&apos;s on</span>
+              <span className="block">The Ledger</span>
+            </h2>
+          </div>
+
           {/* Stage cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {STAGES.map((stage) => (
               <div
                 key={stage.stage}
-                className={`rounded-2xl p-5 text-center transition-colors shadow-xs ${
-                  stage.required
-                    ? "border border-[#FF7900]/80 bg-[var(--wl-stage4-bg)] shadow-[0_0_0_1px_rgba(255,121,0,0.15)]"
-                    : "border border-[var(--wl-border)] bg-[var(--wl-surface)]"
-                }`}
+                className="rounded-2xl p-5 text-center transition-colors shadow-xs flex flex-col items-center justify-center border border-[var(--wl-border)] bg-[var(--wl-surface)]"
               >
-                <p
-                  className={`flex items-center justify-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.18em] ${
-                    stage.required ? "text-[var(--wl-accent-text)] font-semibold" : "text-[var(--wl-text-muted)]"
-                  }`}
-                >
-                  {stage.required && <span className="w-1.5 h-1.5 rounded-full bg-[#FF7900]" />}
+                <p className="flex items-center justify-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.18em] text-[var(--wl-text-muted)]">
                   {"//"} {stage.stage}
-                  {stage.required && <span className="normal-case tracking-normal">· Required</span>}
                 </p>
                 <h3 className="mt-2.5 text-sm sm:text-[15px] font-semibold text-[var(--wl-text)]">
                   {stage.title}
                 </h3>
                 <p className="mt-1 text-[11px] text-[var(--wl-text-muted)]">{stage.note}</p>
+                {stage.pendingApproval && (
+                  <p className="mt-1.5 inline-flex items-center justify-center gap-1.5 text-[11px] text-[var(--wl-text-muted)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--wl-text-muted)]" />
+                    Pending Approval
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -441,7 +443,7 @@ export default function Home() {
                   Simulate verified working hours
                 </p>
                 <p className="mt-2 text-[11px] sm:text-xs text-[var(--wl-text-muted)]">
-                  Drag slider to calculate eligible credits under the 30h rule
+                  Drag slider to calculate eligible credits under NEP 2020 tiers (60h min = 2 Credits)
                 </p>
               </div>
 
@@ -454,13 +456,13 @@ export default function Home() {
               <div className="relative h-1.5 w-full rounded-full bg-[var(--wl-track)]">
                 <div
                   className="absolute inset-y-0 left-0 rounded-full bg-[#FF7900]"
-                  style={{ width: `${(creditHours / 240) * 100}%` }}
+                  style={{ width: `${(creditHours / 360) * 100}%` }}
                 />
                 <input
                   type="range"
                   min="0"
-                  max="240"
-                  step="30"
+                  max="360"
+                  step="1"
                   value={creditHours}
                   onChange={(e) => setCreditHours(Number(e.target.value))}
                   aria-label="Verified working hours"
@@ -472,22 +474,32 @@ export default function Home() {
                 />
               </div>
 
-              <div className="mt-3.5 flex items-center justify-between gap-1 text-[9px] sm:text-[11px] text-[var(--wl-text-muted)]">
-                {CREDIT_TICKS.map((tick) => (
-                  <button
-                    key={tick.hours}
-                    type="button"
-                    onClick={() => setCreditHours(tick.hours)}
-                    className={`transition-colors cursor-pointer ${
-                      creditHours === tick.hours
-                        ? "text-[var(--wl-accent-text)] font-semibold"
-                        : "hover:text-[var(--wl-text)]"
-                    }`}
-                  >
-                    <span className="hidden sm:inline">{tick.label}</span>
-                    <span className="sm:hidden">{tick.short}</span>
-                  </button>
-                ))}
+              <div className="relative mt-3.5 h-5 w-full text-[10px] sm:text-[11px] text-[var(--wl-text-muted)]">
+                {CREDIT_TICKS.map((tick) => {
+                  const pct = Number(((tick.hours / 360) * 100).toFixed(2));
+                  const alignClass =
+                    tick.hours === 0
+                      ? "translate-x-0 text-left"
+                      : tick.hours === 360
+                      ? "-translate-x-full text-right"
+                      : "-translate-x-1/2 text-center";
+                  return (
+                    <button
+                      key={tick.hours}
+                      type="button"
+                      onClick={() => setCreditHours(tick.hours)}
+                      style={{ left: `${pct}%` }}
+                      className={`absolute top-0 whitespace-nowrap transition-colors cursor-pointer ${alignClass} ${
+                        creditHours === tick.hours
+                          ? "text-[var(--wl-accent-text)] font-semibold"
+                          : "hover:text-[var(--wl-text)]"
+                      }`}
+                    >
+                      <span className="hidden lg:inline">{tick.label}</span>
+                      <span className="lg:hidden">{tick.short}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -502,19 +514,21 @@ export default function Home() {
                 {computedCredits} {computedCredits === 1 ? "Credit" : "Credits"}
               </p>
               <p className="mt-1.5 text-[10px] font-mono text-[var(--wl-text-subtle)]">
-                Math: Math.floor({creditHours} / 30)
+                Policy: NEP Tiers (60h=2, 120h=4, 240h=8, 360h=12)
               </p>
             </div>
 
             <div className="rounded-2xl border border-[var(--wl-border)] bg-[var(--wl-surface)] p-5 sm:p-6 shadow-xs">
               <p className="text-[10px] font-mono uppercase tracking-[0.16em] text-[var(--wl-text-muted)]">
-                Hours to Next Credit
+                Hours to Next Tier
               </p>
               <p className="mt-2 text-3xl sm:text-4xl font-bold text-[var(--wl-text)]">
                 {hoursToNextCredit} Hours
               </p>
               <p className="mt-1.5 text-[10px] font-mono text-[var(--wl-text-subtle)]">
-                Until next credit threshold
+                {nextTier
+                  ? `Until ${nextTier.credits} Credits (${nextTier.minHours}h tier)`
+                  : "Maximum NEP tier (12 Credits) reached"}
               </p>
             </div>
 
@@ -537,47 +551,40 @@ export default function Home() {
       {/* ========================================================================= */}
       {/* DOCUMENTATION & PROCESS                                                   */}
       {/* ========================================================================= */}
-      <section id="credit-mapping" className="relative border-t border-[var(--wl-border)] scroll-mt-20">
-        {/* Heading block with half secondary background */}
-        <div className="relative overflow-hidden pt-16 pb-9 sm:pt-24">
-          <div aria-hidden="true" className={`${HALF_BAND} h-[72%]`} />
-
-          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section id="credit-mapping" className="bg-[var(--wl-band)] border-t border-[var(--wl-border)] py-14 sm:py-20 scroll-mt-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-10 sm:mb-12">
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface)]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#FF7900]" />
-              <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.24em] text-[var(--wl-text-muted)] font-semibold">
+              <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[var(--wl-text-muted)] font-semibold">
                 Documentation &amp; Process
               </span>
             </div>
 
-            <h2 className="mt-5 font-[Anton] uppercase leading-[0.94] tracking-[-0.01em] text-[11.5vw] sm:text-[8vw] lg:text-[4.6rem] text-[#FF7900]">
-              From Paperwork
-              <br />
-              To Academic Credentialing.
+            <h2 className="mt-4 font-[Anton] uppercase leading-[1.02] tracking-[0.01em] text-3xl sm:text-5xl lg:text-[3.75rem] xl:text-[4.25rem] text-[#FF7900]">
+              <span className="block">From Paperwork</span>
+              <span className="block">To Academic Credentialing.</span>
             </h2>
           </div>
-        </div>
 
-        {/* Cards */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 sm:pb-24">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {PROCESS_CARDS.map((card) => {
               const Icon = card.icon;
               return (
                 <div
                   key={card.number}
-                  className="relative flex flex-col justify-between min-h-[220px] sm:min-h-[280px] lg:min-h-[320px] rounded-2xl border border-[var(--wl-border)] bg-[var(--wl-surface)] p-5 sm:p-6 hover:border-[#FF7900]/50 shadow-xs transition-colors"
+                  className="flex flex-col justify-between min-h-[190px] sm:min-h-[220px] lg:min-h-[240px] rounded-2xl border border-[var(--wl-border)] bg-[var(--wl-surface)] p-6 hover:border-[#FF7900]/50 shadow-xs transition-colors"
                 >
                   <div className="flex items-start justify-between">
                     <span className="text-base font-mono text-[var(--wl-text-muted)] font-semibold">
                       {"//"} {card.number}
                     </span>
-                    <span className="w-14 h-14 rounded-xl border border-[var(--wl-border)] bg-[var(--wl-icon-box)] text-[#FF7900] flex items-center justify-center">
-                      <Icon size={26} strokeWidth={1.5} />
+                    <span className="w-12 h-12 rounded-xl border border-[var(--wl-border)] bg-[var(--wl-icon-box)] text-[#FF7900] flex items-center justify-center">
+                      <Icon size={24} strokeWidth={1.5} />
                     </span>
                   </div>
 
-                  <h3 className="text-2xl sm:text-[1.75rem] lg:text-[2rem] font-bold leading-[1.12] text-[var(--wl-text)]">
+                  <h3 className="mt-6 text-xl sm:text-2xl lg:text-[1.75rem] font-bold leading-[1.15] text-[var(--wl-text)]">
                     {card.title}
                   </h3>
                 </div>
@@ -590,7 +597,7 @@ export default function Home() {
       {/* ========================================================================= */}
       {/* BUILT FOR EVERYONE + HOURS THAT COUNT                                     */}
       {/* ========================================================================= */}
-      <section id="about" className="pb-16 sm:pb-24">
+      <section id="about" className="bg-[var(--wl-bg)] border-t border-[var(--wl-border)] py-14 sm:py-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* One platform */}
@@ -600,12 +607,12 @@ export default function Home() {
             >
               <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface-alt)]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF7900]" />
-                <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.24em] text-[var(--wl-text-muted)] font-semibold">
+                <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[var(--wl-text-muted)] font-semibold">
                   One Platform
                 </span>
               </div>
 
-              <h2 className="mt-5 text-4xl sm:text-[3.2rem] font-bold leading-[1.02] tracking-[-0.02em] text-[var(--wl-text)]">
+              <h2 className="mt-5 text-3xl sm:text-[2.75rem] font-bold leading-[1.05] tracking-[-0.02em] text-[var(--wl-text)]">
                 Built for{" "}
                 <span className="italic font-normal text-[#FF7900] font-serif">everyone</span>
                 <br />
@@ -617,19 +624,19 @@ export default function Home() {
                 experiential learning loop.
               </p>
 
-              <div className="mt-7 grid grid-cols-3 sm:grid-cols-5 gap-2">
+              <div className="mt-7 grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {STAKEHOLDERS.map((person) => {
                   const Icon = person.icon;
                   return (
                     <div
                       key={person.name}
-                      className="rounded-xl border border-[var(--wl-border)] bg-[var(--wl-surface-alt)] px-2 py-4 text-center hover:border-[#FF7900]/45 transition-colors"
+                      className="rounded-xl border border-[var(--wl-border)] bg-[var(--wl-surface-alt)] px-2.5 py-4 text-center hover:border-[#FF7900]/45 transition-colors"
                     >
                       <Icon size={18} strokeWidth={1.5} className="mx-auto text-[var(--wl-text)]" />
-                      <p className="mt-3 text-[10px] sm:text-[11px] font-semibold text-[var(--wl-text)] leading-tight">
+                      <p className="mt-3 text-[11px] font-semibold text-[var(--wl-text)] leading-tight">
                         {person.name}
                       </p>
-                      <p className="mt-0.5 text-[9px] sm:text-[10px] text-[var(--wl-text-muted)] leading-tight">
+                      <p className="mt-0.5 text-[10px] text-[var(--wl-text-muted)] leading-tight">
                         {person.note}
                       </p>
                     </div>
@@ -642,12 +649,12 @@ export default function Home() {
             <div className="rounded-2xl border border-[var(--wl-border)] bg-[var(--wl-surface)] p-6 sm:p-8 shadow-xs">
               <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full border border-[var(--wl-border)] bg-[var(--wl-surface-alt)]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#FF7900]" />
-                <span className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.24em] text-[var(--wl-text-muted)] font-semibold">
+                <span className="text-[10px] font-mono uppercase tracking-[0.22em] text-[var(--wl-text-muted)] font-semibold">
                   Academic Credit
                 </span>
               </div>
 
-              <h2 className="mt-5 text-4xl sm:text-[3.2rem] font-bold leading-[1.02] tracking-[-0.02em] text-[var(--wl-text)]">
+              <h2 className="mt-5 text-3xl sm:text-[2.75rem] font-bold leading-[1.05] tracking-[-0.02em] text-[var(--wl-text)]">
                 Hours that count.
               </h2>
 
@@ -658,7 +665,7 @@ export default function Home() {
 
               <div className="mt-7 rounded-xl border border-[var(--wl-border)] bg-[var(--wl-recessed)] p-5">
                 <div className="flex items-baseline justify-between gap-4">
-                  <p className="text-[9px] sm:text-[10px] font-mono uppercase tracking-[0.22em] text-[var(--wl-text-muted)]">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-[var(--wl-text-muted)]">
                     Logged field time
                   </p>
                   <p className="text-2xl sm:text-3xl font-bold text-[var(--wl-text)] leading-none">
@@ -669,14 +676,14 @@ export default function Home() {
                 <div className="mt-4 h-1.5 w-full rounded-full bg-[var(--wl-track)] overflow-hidden">
                   <div
                     className="h-full rounded-full bg-[#FF7900] transition-all duration-300"
-                    style={{ width: `${(creditHours / 240) * 100}%` }}
+                    style={{ width: `${(creditHours / 360) * 100}%` }}
                   />
                 </div>
 
-                <div className="mt-3 flex items-center justify-between text-[9px] sm:text-[10px] font-mono uppercase tracking-wider text-[var(--wl-text-muted)]">
-                  <span>30h (Min)</span>
-                  <span>90h</span>
-                  <span>180h (Max Cap)</span>
+                <div className="mt-3 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--wl-text-muted)]">
+                  <span>0h (60h Min)</span>
+                  <span>180h</span>
+                  <span>360h (12 Cr Max)</span>
                 </div>
               </div>
 
@@ -703,7 +710,7 @@ export default function Home() {
       {/* ========================================================================= */}
       {/* ROLE PORTALS                                                              */}
       {/* ========================================================================= */}
-      <section id="portals" className="pb-16 sm:pb-24 border-t border-[var(--wl-border)] pt-16">
+      <section id="portals" className="bg-[var(--wl-band)] border-t border-[var(--wl-border)] py-14 sm:py-20 scroll-mt-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto mb-10">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FF7900]/10 border border-[#FF7900]/30 text-[#FF7900] text-xs font-semibold mb-3">
@@ -748,7 +755,7 @@ export default function Home() {
         {/* ========================================================================= */}
         {/* FOOTER                                                                    */}
         {/* ========================================================================= */}
-        <footer className="bg-[var(--wl-footer)] border-t border-[var(--wl-border)] pt-20 pb-16 sm:pt-24 sm:pb-20 text-sm text-[var(--wl-text-secondary)]">
+        <footer className="bg-[var(--wl-footer)] border-t border-[var(--wl-border)] pt-14 pb-12 sm:pt-16 sm:pb-14 text-sm text-[var(--wl-text-secondary)]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 md:grid-cols-5 gap-10 lg:gap-12 pb-14 border-b border-[var(--wl-border-strong)]">
               {/* Col 1: Brand & Tagline */}

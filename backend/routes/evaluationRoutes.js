@@ -14,6 +14,7 @@ const EVALUATOR_ROLES = [
 
 router.get("/rubrics", authenticate, evaluationController.getRubrics);
 router.post("/", authenticate, authorize(...EVALUATOR_ROLES), evaluationController.submitEvaluation);
+router.get("/supervisor", authenticate, authorize("INDUSTRY_SUPERVISOR"), evaluationController.getSupervisorEvaluations);
 router.get("/faculty", authenticate, authorize("FACULTY_SUPERVISOR", "INTERNSHIP_COORDINATOR", "HOD", "DEAN", "ADMIN"), evaluationController.getFacultyEvaluations);
 router.get("/agreement/:agreementId", authenticate, evaluationController.getAgreementEvaluations);
 router.get("/my", authenticate, authorize("STUDENT"), evaluationController.getMyEvaluations);
