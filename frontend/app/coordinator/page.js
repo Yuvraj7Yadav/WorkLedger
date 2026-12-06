@@ -79,6 +79,8 @@ export default function CoordinatorDashboard() {
 
   const [opportunities, setOpportunities] = useState([]);
   const [placements, setPlacements] = useState([]);
+  const [pendingOffers, setPendingOffers] = useState([]);
+  const [formalizingOfferId, setFormalizingOfferId] = useState(null);
   const [facultyList, setFacultyList] = useState([]);
   const [industrySupervisors, setIndustrySupervisors] = useState([]);
   const [report, setReport] = useState(null);
@@ -103,6 +105,7 @@ export default function CoordinatorDashboard() {
       if (statsRes?.stats) setDashStats(statsRes.stats);
       if (oppsRes?.opportunities) setOpportunities(oppsRes.opportunities);
       if (placementsRes?.placements) setPlacements(placementsRes.placements);
+      setPendingOffers(placementsRes?.pendingFormalizationOffers || []);
       if (facultyRes?.faculty) setFacultyList(facultyRes.faculty);
       if (indSupRes?.supervisors) setIndustrySupervisors(indSupRes.supervisors);
       if (reportRes?.report) setReport(reportRes.report);
@@ -116,6 +119,29 @@ export default function CoordinatorDashboard() {
   useEffect(() => {
     loadCoordinatorData();
   }, [loadCoordinatorData]);
+
+  const handleFormalizeOffer = async (offerId, studentName) => {
+    if (formalizingOfferId === offerId) return;
+    setFormalizingOfferId(offerId);
+    try {
+      setActionMessage(`Formalizing placement agreement for ${studentName || "student"}...`);
+      const res = await api.post("/api/agreements", { offerId });
+      await loadCoordinatorData();
+      setActionMessage(res?.message || "Placement agreement formalized cleanly!");
+      setTimeout(() => setActionMessage(""), 4500);
+    } catch (err) {
+      if (err?.status === 409) {
+        await loadCoordinatorData();
+        setActionMessage("Placement agreement already exists for this offer — refreshed list.");
+        setTimeout(() => setActionMessage(""), 4500);
+        return;
+      }
+      console.error("Formalize agreement failed:", err);
+      setActionMessage(`Error: ${err.message || "Failed to formalize placement agreement."}`);
+    } finally {
+      setFormalizingOfferId(null);
+    }
+  };
 
   const handleAssignSupervisor = async (agreementId) => {
     if (!selectedFaculty) {
@@ -285,14 +311,60 @@ export default function CoordinatorDashboard() {
             <h2 className="text-base font-bold text-[var(--wl-text)]">Student Placements & Contract Overview</h2>
             <p className="text-xs text-[var(--wl-text-muted)]">Monitor active industrial placements, verified work hours, and NEP credit status</p>
           </div>
-          <span className="text-xs font-mono text-[var(--wl-text-muted)]">{placements.length} Records</span>
+          <span className="text-xs font-mono text-[var(--wl-text-muted)]">
+            {placements.length} Agreements{pendingOffers.length > 0 ? ` • ${pendingOffers.length} Awaiting Formalization` : ""}
+          </span>
         </div>
+
+        {pendingOffers.length > 0 && (
+          <div className="mb-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-amber-400 uppercase tracking-wider">
+                  Accepted Offers Awaiting Placement Formalization ({pendingOffers.length})
+                </h3>
+                <p className="text-[11px] text-[var(--wl-text-muted)]">
+                  Student accepted the offer while no Faculty Supervisor was assigned yet. Formalize to generate the placement agreement and assign supervisors.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {pendingOffers.map((offer) => (
+                <div
+                  key={offer._id}
+                  className="p-3 rounded-lg bg-[var(--wl-recessed)] border border-[var(--wl-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <span className="font-semibold text-[var(--wl-text)]">
+                      {offer.studentId?.name || "Student"} ({offer.studentId?.universityId || offer.studentId?.email})
+                    </span>
+                    <span className="block text-[11px] text-[var(--wl-text-muted)] mt-0.5">
+                      {offer.employerId?.organisationName || offer.employerId?.companyName || "Partner"} &bull; {offer.opportunityId?.title || "Internship"} &bull; Stipend: {offer.stipend?.amount ? `₹${offer.stipend.amount}/mo` : "Unpaid"} &bull; Accepted {offer.acceptedAt ? new Date(offer.acceptedAt).toLocaleDateString() : "Recently"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={formalizingOfferId === offer._id}
+                    onClick={() => handleFormalizeOffer(offer._id, offer.studentId?.name)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-black font-bold text-xs cursor-pointer transition shrink-0"
+                  >
+                    {formalizingOfferId === offer._id ? "Formalizing..." : "Formalize Placement"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {loading ? (
           <div className="py-8 text-center text-[var(--wl-text-muted)] text-xs">Loading placements...</div>
-        ) : placements.length === 0 ? (
+        ) : placements.length === 0 && pendingOffers.length === 0 ? (
           <div className="p-8 text-center border border-dashed border-[var(--wl-border)] rounded-xl text-xs text-[var(--wl-text-muted)]">
             No student placements recorded yet.
+          </div>
+        ) : placements.length === 0 ? (
+          <div className="p-4 text-center border border-dashed border-[var(--wl-border)] rounded-xl text-xs text-[var(--wl-text-muted)]">
+            Click &ldquo;Formalize Placement&rdquo; above to create the agreement record and assign supervisors.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -489,11 +561,21 @@ export default function CoordinatorDashboard() {
                             className="bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs max-w-full"
                           >
                             <option value="">Select Industry Supervisor...</option>
-                            {industrySupervisors.map((sup) => (
-                              <option key={sup._id} value={sup._id}>
-                                {sup.name} ({sup.uid || sup.email})
-                              </option>
-                            ))}
+                            {industrySupervisors
+                              .filter(
+                                (sup) =>
+                                  !sup.employerId ||
+                                  !p.employerId?._id ||
+                                  sup.employerId._id === p.employerId._id
+                              )
+                              .map((sup) => (
+                                <option key={sup._id} value={sup._id}>
+                                  {sup.name} ({sup.uid || sup.email})
+                                  {sup.employerId?.organisationName
+                                    ? ` · ${sup.employerId.organisationName}`
+                                    : " · Global/Unlinked"}
+                                </option>
+                              ))}
                           </select>
                           <button
                             type="button"

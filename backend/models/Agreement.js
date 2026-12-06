@@ -27,7 +27,7 @@ const agreementSchema = new mongoose.Schema(
         facultySupervisorId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: "User",
-            required: true
+            default: null
         },
         industrySupervisorId: {
             type: mongoose.Schema.Types.ObjectId,

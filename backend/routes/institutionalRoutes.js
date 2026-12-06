@@ -12,11 +12,13 @@ router.patch("/users/:id/status", authenticate, authorize("ADMIN"), institutiona
 // 2. Employer Directory & Verification
 router.get("/employers", authenticate, authorize(...ALL_INSTITUTIONAL_ROLES), institutionalController.getEmployers);
 router.patch("/employers/:id/verify", authenticate, authorize("ADMIN", "INTERNSHIP_COORDINATOR"), institutionalController.verifyEmployer);
+router.patch("/employers/:id/assign-industry-supervisor", authenticate, authorize("ADMIN", "INTERNSHIP_COORDINATOR"), institutionalController.assignEmployerIndustrySupervisor);
+router.delete("/employers/:id/industry-supervisors/:supervisorId", authenticate, authorize("ADMIN", "INTERNSHIP_COORDINATOR"), institutionalController.unlinkEmployerIndustrySupervisor);
 
 // 3. Placements & Tripartite Agreement Oversight
 router.get("/placements", authenticate, authorize(...ALL_INSTITUTIONAL_ROLES), institutionalController.getPlacements);
 router.patch("/agreements/:id/assign-supervisor", authenticate, authorize("INTERNSHIP_COORDINATOR", "HOD", "ADMIN"), institutionalController.assignFacultySupervisor);
-router.get("/industry-supervisors", authenticate, authorize("INTERNSHIP_COORDINATOR"), institutionalController.getIndustrySupervisors);
+router.get("/industry-supervisors", authenticate, authorize("INTERNSHIP_COORDINATOR", "ADMIN"), institutionalController.getIndustrySupervisors);
 router.patch("/agreements/:id/assign-industry-supervisor", authenticate, authorize("INTERNSHIP_COORDINATOR"), institutionalController.assignIndustrySupervisor);
 
 // 4. Faculty Supervisor Activity & Workload

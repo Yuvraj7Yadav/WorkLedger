@@ -37,10 +37,11 @@ export const ROLE_NAVIGATION = {
     { label: "My Certificates", href: "/student#certificates",   icon: "badge"     },
   ],
   EMPLOYER_ADMIN: [
-    { label: "Dashboard",       href: "/employer",               icon: "dashboard" },
-    { label: "Manage Postings", href: "/employer#opportunities", icon: "briefcase" },
-    { label: "Review Applicants",href: "/employer#applicants",   icon: "users"     },
-    { label: "Active Interns",  href: "/employer#interns",       icon: "badge"     },
+    { label: "Dashboard",            href: "/employer",               icon: "dashboard" },
+    { label: "Manage Postings",      href: "/employer#opportunities", icon: "briefcase" },
+    { label: "Review Applicants",    href: "/employer#applicants",    icon: "users"     },
+    { label: "Active Interns",       href: "/employer#interns",       icon: "badge"     },
+    { label: "Industry Supervisors", href: "/employer#supervisors",   icon: "users"     },
   ],
   INDUSTRY_SUPERVISOR: [
     { label: "Dashboard",          href: "/supervisor",              icon: "dashboard" },

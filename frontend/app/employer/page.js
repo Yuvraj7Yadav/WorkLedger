@@ -39,6 +39,23 @@ export default function EmployerDashboard() {
   const [reviewingOpportunity, setReviewingOpportunity] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [alertMessage, setAlertMessage] = useState(null);
+  const [companySupervisors, setCompanySupervisors] = useState({
+    employer: null,
+    assignedSupervisors: [],
+    availableSupervisors: [],
+    pendingInvites: []
+  });
+  const [selectedAvailableSupervisor, setSelectedAvailableSupervisor] = useState("");
+  const [inviteForm, setInviteForm] = useState({
+    fullName: "",
+    email: "",
+    department: "",
+    designation: "Industry Supervisor",
+    phone: ""
+  });
+  const [supervisorSubmitting, setSupervisorSubmitting] = useState(false);
+  const [assigningAgreementId, setAssigningAgreementId] = useState(null);
+  const [selectedAgreementSupervisor, setSelectedAgreementSupervisor] = useState("");
 
   // Track hash client-side via useSyncExternalStore
   const hash = useSyncExternalStore(subscribeHash, getHashSnapshot, getHashServerSnapshot);
@@ -129,10 +146,11 @@ export default function EmployerDashboard() {
     let isMounted = true;
     async function fetchEmployerData() {
       try {
-        const [oppsRes, statsRes, agrRes] = await Promise.all([
+        const [oppsRes, statsRes, agrRes, supRes] = await Promise.all([
           api.get("/api/opportunities/employer/my").catch(() => null),
           api.get("/api/dashboard/stats").catch(() => null),
-          api.get("/api/agreements/my").catch(() => null)
+          api.get("/api/agreements/my").catch(() => null),
+          api.get("/api/employer/supervisors").catch(() => null)
         ]);
 
         if (isMounted) {
@@ -140,6 +158,14 @@ export default function EmployerDashboard() {
           setOpportunities(opps);
           if (statsRes?.stats) setStats(statsRes.stats);
           if (agrRes?.agreements) setAgreements(agrRes.agreements);
+          if (supRes?.success) {
+            setCompanySupervisors({
+              employer: supRes.employer || null,
+              assignedSupervisors: supRes.assignedSupervisors || [],
+              availableSupervisors: supRes.availableSupervisors || [],
+              pendingInvites: supRes.pendingInvites || []
+            });
+          }
         }
       } catch (err) {
         console.error("Failed to load employer data:", err);
@@ -154,15 +180,24 @@ export default function EmployerDashboard() {
 
   const refreshEmployerData = useCallback(async () => {
     try {
-      const [oppsRes, statsRes, agrRes] = await Promise.all([
+      const [oppsRes, statsRes, agrRes, supRes] = await Promise.all([
         api.get("/api/opportunities/employer/my").catch(() => null),
         api.get("/api/dashboard/stats").catch(() => null),
-        api.get("/api/agreements/my").catch(() => null)
+        api.get("/api/agreements/my").catch(() => null),
+        api.get("/api/employer/supervisors").catch(() => null)
       ]);
 
       if (oppsRes?.opportunities) setOpportunities(oppsRes.opportunities);
       if (statsRes?.stats) setStats(statsRes.stats);
       if (agrRes?.agreements) setAgreements(agrRes.agreements);
+      if (supRes?.success) {
+        setCompanySupervisors({
+          employer: supRes.employer || null,
+          assignedSupervisors: supRes.assignedSupervisors || [],
+          availableSupervisors: supRes.availableSupervisors || [],
+          pendingInvites: supRes.pendingInvites || []
+        });
+      }
     } catch (err) {
       console.error("Failed to refresh opportunities:", err);
     }
@@ -230,6 +265,89 @@ export default function EmployerDashboard() {
       await refreshEmployerData();
     } catch (err) {
       alert(err.message || "Failed to sign agreement.");
+    }
+  };
+
+  const handleLinkSupervisor = async () => {
+    if (!selectedAvailableSupervisor) return;
+    try {
+      setSupervisorSubmitting(true);
+      const res = await api.patch(`/api/employer/supervisors/${selectedAvailableSupervisor}/assign`);
+      setAlertMessage({
+        type: "success",
+        text: res?.message || "Industry supervisor assigned to your company."
+      });
+      setSelectedAvailableSupervisor("");
+      await refreshEmployerData();
+    } catch (err) {
+      alert(err.message || "Failed to assign industry supervisor.");
+    } finally {
+      setSupervisorSubmitting(false);
+    }
+  };
+
+  const handleUnlinkSupervisor = async (supervisorId, name) => {
+    if (!window.confirm(`Unlink ${name} from your company's Industry Supervisors list?`)) return;
+    try {
+      setSupervisorSubmitting(true);
+      const res = await api.delete(`/api/employer/supervisors/${supervisorId}`);
+      setAlertMessage({
+        type: "success",
+        text: res?.message || "Industry supervisor unlinked from company."
+      });
+      await refreshEmployerData();
+    } catch (err) {
+      alert(err.message || "Failed to unlink industry supervisor.");
+    } finally {
+      setSupervisorSubmitting(false);
+    }
+  };
+
+  const handleInviteSupervisor = async (e) => {
+    e.preventDefault();
+    try {
+      setSupervisorSubmitting(true);
+      const res = await api.post("/api/employer/supervisors/invite", inviteForm);
+      setAlertMessage({
+        type: "success",
+        text: res?.message || "Industry supervisor invitation dispatched."
+      });
+      setInviteForm({
+        fullName: "",
+        email: "",
+        department: "",
+        designation: "Industry Supervisor",
+        phone: ""
+      });
+      await refreshEmployerData();
+    } catch (err) {
+      alert(err.message || "Failed to invite industry supervisor.");
+    } finally {
+      setSupervisorSubmitting(false);
+    }
+  };
+
+  const handleAssignAgreementSupervisor = async (agreementId) => {
+    if (!selectedAgreementSupervisor) {
+      alert("Please select one of your company's Industry Supervisors.");
+      return;
+    }
+    try {
+      setSupervisorSubmitting(true);
+      const res = await api.patch(`/api/employer/agreements/${agreementId}/assign-supervisor`, {
+        industrySupervisorId: selectedAgreementSupervisor
+      });
+      setAlertMessage({
+        type: "success",
+        text: res?.message || "Industry supervisor assigned to intern placement."
+      });
+      setAssigningAgreementId(null);
+      setSelectedAgreementSupervisor("");
+      await refreshEmployerData();
+    } catch (err) {
+      alert(err.message || "Failed to assign industry supervisor to placement.");
+    } finally {
+      setSupervisorSubmitting(false);
     }
   };
 
@@ -623,6 +741,7 @@ export default function EmployerDashboard() {
                 <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px]">
                   <th className="py-2.5 px-3">Student Name</th>
                   <th className="py-2.5 px-3">Faculty Mentor</th>
+                  <th className="py-2.5 px-3">Industry Supervisor</th>
                   <th className="py-2.5 px-3">Contract Status</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
@@ -638,6 +757,31 @@ export default function EmployerDashboard() {
                     </td>
                     <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
                       {agr.facultySupervisorId?.name || "Faculty Mentor"}
+                    </td>
+                    <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
+                      {(() => {
+                        const supObj =
+                          agr.industrySupervisorId && typeof agr.industrySupervisorId === "object"
+                            ? agr.industrySupervisorId
+                            : companySupervisors.assignedSupervisors.find(
+                                (s) => s._id === agr.industrySupervisorId
+                              );
+                        if (!agr.industrySupervisorId) {
+                          return <span className="text-amber-500 font-semibold">Unassigned</span>;
+                        }
+                        return (
+                          <div>
+                            <span className="font-semibold text-emerald-400 block">
+                              {supObj?.name || "Assigned Supervisor"}
+                            </span>
+                            {(supObj?.uid || supObj?.email) && (
+                              <span className="text-[10px] font-mono text-[var(--wl-text-muted)]">
+                                {supObj.uid || supObj.email}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-3">
                       <span
@@ -655,7 +799,60 @@ export default function EmployerDashboard() {
                         const empSig = agr.signatures?.find((s) => s.signerRole === "EMPLOYER_ADMIN");
                         const hasEmployerSigned = empSig?.status === "SIGNED";
                         if (agr.status === "EXECUTED") {
-                          return <span className="text-[11px] font-semibold text-emerald-500">Executed ✓</span>;
+                          if (assigningAgreementId === agr._id) {
+                            return (
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <select
+                                  aria-label="Select company industry supervisor"
+                                  value={selectedAgreementSupervisor}
+                                  onChange={(e) => setSelectedAgreementSupervisor(e.target.value)}
+                                  className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs"
+                                >
+                                  <option value="">Select Supervisor...</option>
+                                  {companySupervisors.assignedSupervisors.map((sup) => (
+                                    <option key={sup._id} value={sup._id}>
+                                      {sup.name} ({sup.uid || sup.email})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={supervisorSubmitting}
+                                  onClick={() => handleAssignAgreementSupervisor(agr._id)}
+                                  className="px-2.5 py-1 bg-[#FF7900] hover:bg-[#FF8C24] text-white font-semibold rounded text-xs cursor-pointer"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAssigningAgreementId(null);
+                                    setSelectedAgreementSupervisor("");
+                                  }}
+                                  className="px-2 py-1 bg-[var(--wl-surface-alt)] text-[var(--wl-text-secondary)] rounded text-xs cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="inline-flex items-center gap-2">
+                              <span className="text-[11px] font-semibold text-emerald-500">Executed ✓</span>
+                              {companySupervisors.assignedSupervisors.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAssigningAgreementId(agr._id);
+                                    setSelectedAgreementSupervisor(agr.industrySupervisorId?._id || "");
+                                  }}
+                                  className="px-2.5 py-1 bg-[var(--wl-surface-alt)] border border-[#FF7900]/40 text-[#FF7900] hover:bg-[#FF7900]/10 font-semibold rounded text-[11px] cursor-pointer"
+                                >
+                                  {agr.industrySupervisorId ? "Change Supervisor" : "Assign Supervisor"}
+                                </button>
+                              )}
+                            </div>
+                          );
                         }
                         if (hasEmployerSigned) {
                           return <span className="text-[11px] font-semibold text-cyan-500">Signed ✓ · Awaiting Others</span>;
@@ -680,6 +877,208 @@ export default function EmployerDashboard() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* ── COMPANY INDUSTRY SUPERVISORS section ──────────────────────────────── */}
+      <div
+        id="supervisors"
+        className={`p-6 rounded-2xl border transition-colors duration-200 scroll-mt-20 ${
+          activeSection === "supervisors" ? activeCls : inactiveCls
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
+          <div>
+            <h2 className="text-base font-bold text-[var(--wl-text)] mb-1">
+              Company Industry Supervisors
+              {companySupervisors.employer?.organisationName ? ` · ${companySupervisors.employer.organisationName}` : ""}
+            </h2>
+            <p className="text-xs text-[var(--wl-text-muted)]">
+              Assign active Industry Supervisors to your company or invite mentors directly for your executed intern placements
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-mono">
+            <span className="bg-[var(--wl-recessed)] px-3 py-1.5 rounded-lg border border-[var(--wl-border)] text-[var(--wl-text-secondary)]">
+              Assigned: <strong className="text-emerald-500">{companySupervisors.assignedSupervisors.length}</strong>
+            </span>
+            {companySupervisors.pendingInvites.length > 0 && (
+              <span className="bg-amber-500/10 px-3 py-1.5 rounded-lg border border-amber-500/30 text-amber-400">
+                Pending Invites: <strong>{companySupervisors.pendingInvites.length}</strong>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left: Assigned to Company + Link Existing Unassigned Supervisor */}
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--wl-text-secondary)]">
+                Assigned Company Supervisors ({companySupervisors.assignedSupervisors.length})
+              </h3>
+
+              {companySupervisors.assignedSupervisors.length === 0 ? (
+                <p className="text-xs text-[var(--wl-text-muted)] py-2">
+                  No Industry Supervisors are linked to your company yet. Assign an available supervisor below or invite one on the right.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {companySupervisors.assignedSupervisors.map((sup) => (
+                    <div
+                      key={sup._id}
+                      className="p-3 rounded-lg bg-[var(--wl-surface)] border border-[var(--wl-border)] flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-[var(--wl-text)] block">{sup.name}</span>
+                        <span className="text-[11px] font-mono text-[var(--wl-text-muted)] block">
+                          {sup.uid || "SUP"} · {sup.email}
+                        </span>
+                        {sup.department && (
+                          <span className="text-[10px] text-[var(--wl-text-subtle)]">{sup.department}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={supervisorSubmitting}
+                        onClick={() => handleUnlinkSupervisor(sup._id, sup.name)}
+                        className="px-2.5 py-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 text-[11px] font-semibold cursor-pointer shrink-0"
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-[var(--wl-border)] space-y-2">
+                <label className="block text-[11px] font-semibold text-[var(--wl-text-secondary)]">
+                  Link Existing Active Industry Supervisor
+                </label>
+                {companySupervisors.availableSupervisors.length === 0 ? (
+                  <p className="text-[11px] text-[var(--wl-text-muted)]">
+                    No unlinked Industry Supervisors available right now. Use the invitation form to onboard one for your company.
+                  </p>
+                ) : (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      aria-label="Select available industry supervisor"
+                      value={selectedAvailableSupervisor}
+                      onChange={(e) => setSelectedAvailableSupervisor(e.target.value)}
+                      className="flex-1 bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                    >
+                      <option value="">Choose unlinked supervisor...</option>
+                      {companySupervisors.availableSupervisors.map((sup) => (
+                        <option key={sup._id} value={sup._id}>
+                          {sup.name} ({sup.uid || sup.email}){sup.department ? ` · ${sup.department}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedAvailableSupervisor || supervisorSubmitting}
+                      onClick={handleLinkSupervisor}
+                      className="px-3.5 py-2 rounded-lg bg-[#FF7900] hover:bg-[#FF8C24] disabled:opacity-50 text-white font-semibold text-xs cursor-pointer shrink-0"
+                    >
+                      Assign to Company
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {companySupervisors.pendingInvites.length > 0 && (
+              <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                  Pending Company Invitations ({companySupervisors.pendingInvites.length})
+                </h3>
+                <div className="space-y-1.5">
+                  {companySupervisors.pendingInvites.map((inv) => (
+                    <div key={inv._id} className="text-xs flex items-center justify-between text-[var(--wl-text-secondary)]">
+                      <span>{inv.metadata?.fullName || "Supervisor"} ({inv.email})</span>
+                      <span className="text-[10px] font-mono text-[var(--wl-text-muted)]">
+                        Expires {new Date(inv.expiresAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Invite New Industry Supervisor */}
+          <form
+            onSubmit={handleInviteSupervisor}
+            className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3"
+          >
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--wl-text-secondary)]">
+                Invite New Industry Supervisor
+              </h3>
+              <p className="text-[11px] text-[var(--wl-text-muted)] mt-0.5">
+                Sends an activation link that automatically binds their account to your company upon signup.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--wl-text-secondary)] mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  placeholder="e.g. Rajesh Kumar"
+                  value={inviteForm.fullName}
+                  onChange={(e) => setInviteForm({ ...inviteForm, fullName: e.target.value })}
+                  className="w-full bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--wl-text-secondary)] mb-1">
+                  Work Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="mentor@company.com"
+                  value={inviteForm.email}
+                  onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+                  className="w-full bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--wl-text-secondary)] mb-1">
+                  Team / Department
+                </label>
+                <input
+                  type="text"
+                  placeholder={companySupervisors.employer?.organisationName || "Engineering"}
+                  value={inviteForm.department}
+                  onChange={(e) => setInviteForm({ ...inviteForm, department: e.target.value })}
+                  className="w-full bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[var(--wl-text-secondary)] mb-1">
+                  Designation
+                </label>
+                <input
+                  type="text"
+                  placeholder="Engineering Manager"
+                  value={inviteForm.designation}
+                  onChange={(e) => setInviteForm({ ...inviteForm, designation: e.target.value })}
+                  className="w-full bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={supervisorSubmitting}
+              className="px-4 py-2 rounded-lg bg-[#FF7900] hover:bg-[#FF8C24] disabled:opacity-50 text-white font-semibold text-xs cursor-pointer"
+            >
+              {supervisorSubmitting ? "Sending Invitation..." : "Send Company Supervisor Invite"}
+            </button>
+          </form>
+        </div>
       </div>
 
       {/* Create / Edit Opportunity Modal */}

@@ -4,6 +4,7 @@ const Employer = require("../models/Employer");
 const Opportunity = require("../models/Opportunity");
 const Application = require("../models/Application");
 const Agreement = require("../models/Agreement");
+const Offer = require("../models/Offer");
 const HourLog = require("../models/HourLog");
 const CreditApproval = require("../models/CreditApproval");
 const Evaluation = require("../models/Evaluation");
@@ -149,21 +150,33 @@ async function getRoleDashboardStats(req, res) {
             creditFilter.studentId = { $in: deptStudentIds };
         }
 
+        const agreementOfferIds = await Agreement.distinct("offerId", agreementFilter);
+        const pendingOfferQuery = {
+            status: "ACCEPTED",
+            _id: { $nin: agreementOfferIds }
+        };
+        if (agreementFilter.studentId) {
+            pendingOfferQuery.studentId = agreementFilter.studentId;
+        }
+
         const [
             totalStudents,
             totalEmployers,
             totalOpportunities,
             activePlacements,
-            pendingAgreements,
+            pendingAgreementsCount,
+            unformalizedAcceptedOffers,
             pendingCredits
         ] = await Promise.all([
             User.countDocuments(studentFilter),
             Employer.countDocuments({}),
             Opportunity.countDocuments({}),
             Agreement.countDocuments({ ...agreementFilter, status: "EXECUTED" }),
-            Agreement.countDocuments({ ...agreementFilter, status: "PENDING_SIGNATURE" }),
+            Agreement.countDocuments({ ...agreementFilter, status: { $in: ["DRAFT", "PENDING_SIGNATURE"] } }),
+            Offer.countDocuments(pendingOfferQuery),
             CreditApproval.countDocuments(creditFilter)
         ]);
+        const pendingAgreements = pendingAgreementsCount + unformalizedAcceptedOffers;
 
         return res.status(200).json({
             success: true,

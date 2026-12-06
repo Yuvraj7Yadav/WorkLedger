@@ -41,9 +41,10 @@ async function resolveAgreementPeriod(agreement, verifiedLogs = [], now = new Da
     const scheduledEndMs = scheduledEndDate ? new Date(scheduledEndDate).getTime() : null;
     const periodDatesValid = !(startMs !== null && scheduledEndMs !== null && startMs > scheduledEndMs);
 
-    // Completion certificates cannot be issued before a scheduled endDate has passed.
-    const periodCompleted = scheduledEndMs !== null ? scheduledEndMs <= now.getTime() : true;
-    const endDate = scheduledEndDate || latestVerifiedLogDate || null;
+    // Date-gate disabled by product workflow: certificates can be issued immediately once
+    // execution, verified hours, evaluation, and credit approvals are complete.
+    const periodCompleted = true;
+    const endDate = scheduledEndDate || latestVerifiedLogDate || now;
 
     return {
         opportunity: opp,
@@ -132,12 +133,6 @@ async function evaluateAgreementEligibility(agreement) {
     if (!isExecuted) {
         reasons.push(`Tripartite agreement status is '${agreement.status}' (must be 'EXECUTED').`);
     }
-    if (!period.periodDatesValid) {
-        reasons.push(`Internship period dates are invalid (start date ${formatDisplayDate(period.startDate)} is after end date ${formatDisplayDate(period.scheduledEndDate)}).`);
-    }
-    if (!period.periodCompleted) {
-        reasons.push(`Internship period has not concluded yet (ends ${formatDisplayDate(period.scheduledEndDate)}). Completion certificates cannot be issued before the internship end date.`);
-    }
     if (pendingLogs.length > 0) {
         reasons.push(`${pendingLogs.length} pending work-hour log(s) awaiting supervisor verification.`);
     }
@@ -159,8 +154,6 @@ async function evaluateAgreementEligibility(agreement) {
 
     const isEligible =
         isExecuted &&
-        period.periodDatesValid &&
-        period.periodCompleted &&
         hoursVerified &&
         hasEvaluation &&
         creditsApproved &&

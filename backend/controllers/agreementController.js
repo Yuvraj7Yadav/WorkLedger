@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Agreement = require("../models/Agreement");
 const Signature = require("../models/Signature");
 const Offer = require("../models/Offer");
+const Application = require("../models/Application");
 const Employer = require("../models/Employer");
 const User = require("../models/User");
 const AuditEntry = require("../models/AuditEntry");
@@ -9,6 +10,124 @@ const {
     buildIndustrySupervisorAgreementQuery,
     isIndustrySupervisorAuthorizedForAgreement
 } = require("../utils/supervisorScope");
+
+/**
+ * Resolves the best active Faculty Supervisor for a student when none is specified.
+ */
+async function resolveDefaultFacultySupervisor(studentId) {
+    const studentUser = studentId ? await User.findById(studentId).select("department") : null;
+    let defaultFaculty = null;
+
+    if (studentUser && studentUser.department) {
+        defaultFaculty = await User.findOne({
+            role: "FACULTY_SUPERVISOR",
+            department: studentUser.department,
+            isActive: true
+        });
+    }
+    if (!defaultFaculty) {
+        defaultFaculty = await User.findOne({
+            role: "FACULTY_SUPERVISOR",
+            $or: [{ uid: "FAC-000001" }, { email: "shreyarawat72@gmail.com" }],
+            isActive: true
+        });
+    }
+    if (!defaultFaculty) {
+        defaultFaculty = await User.findOne({ role: "FACULTY_SUPERVISOR", isActive: true }).sort({ uid: 1 });
+    }
+    return defaultFaculty ? defaultFaculty._id : null;
+}
+
+/**
+ * Creates a placement Agreement for an Offer if one does not already exist.
+ * When no active Faculty Supervisor exists yet, creates a DRAFT Agreement awaiting assignment
+ * instead of silently skipping placement formalization.
+ */
+async function ensurePlacementAgreementForOffer({
+    offer,
+    actorId,
+    studentId = null,
+    employerId = null,
+    facultySupervisorId = null,
+    templateVersion = "v1.0-NEP2020",
+    executedDocument = ""
+}) {
+    const existingAgreement = await Agreement.findOne({ offerId: offer._id });
+    if (existingAgreement) {
+        return { agreement: existingAgreement, signatures: [], alreadyExisted: true };
+    }
+
+    const targetStudentId = studentId || offer.studentId?._id || offer.studentId;
+    const targetEmployerId = employerId || offer.employerId?._id || offer.employerId;
+
+    let targetFacultyId = facultySupervisorId || null;
+    if (targetFacultyId) {
+        const facultyUser = await User.findOne({ _id: targetFacultyId, role: "FACULTY_SUPERVISOR", isActive: true }).select("_id");
+        if (!facultyUser) {
+            const err = new Error("Selected faculty supervisor was not found or is inactive.");
+            err.statusCode = 400;
+            throw err;
+        }
+    } else {
+        targetFacultyId = await resolveDefaultFacultySupervisor(targetStudentId);
+    }
+
+    const initialStatus = targetFacultyId ? "PENDING_SIGNATURE" : "DRAFT";
+    const agreement = await Agreement.create({
+        offerId: offer._id,
+        studentId: targetStudentId,
+        employerId: targetEmployerId,
+        facultySupervisorId: targetFacultyId,
+        templateVersion: templateVersion ? String(templateVersion).trim() : "v1.0-NEP2020",
+        status: initialStatus,
+        executedDocument: executedDocument ? String(executedDocument).trim() : ""
+    });
+
+    const empDoc = await Employer.findById(targetEmployerId).select("primaryAdminId");
+    const employerSignerId = empDoc?.primaryAdminId || offer.employerId?.primaryAdminId || actorId;
+
+    const signatureSpecs = [
+        {
+            agreementId: agreement._id,
+            signerId: targetStudentId,
+            signerRole: "STUDENT",
+            status: "PENDING"
+        },
+        {
+            agreementId: agreement._id,
+            signerId: employerSignerId,
+            signerRole: "EMPLOYER_ADMIN",
+            status: "PENDING"
+        }
+    ];
+
+    if (targetFacultyId) {
+        signatureSpecs.push({
+            agreementId: agreement._id,
+            signerId: targetFacultyId,
+            signerRole: "FACULTY_SUPERVISOR",
+            status: "PENDING"
+        });
+    }
+
+    const signatures = await Signature.insertMany(signatureSpecs);
+
+    await AuditEntry.create({
+        actorId,
+        action: "AGREEMENT_CREATED",
+        entityType: "Agreement",
+        entityId: agreement._id,
+        details: {
+            offerId: offer._id,
+            studentId: targetStudentId,
+            employerId: targetEmployerId,
+            facultySupervisorId: targetFacultyId,
+            status: initialStatus
+        }
+    });
+
+    return { agreement, signatures, alreadyExisted: false };
+}
 
 /**
  * POST /api/agreements
@@ -69,112 +188,39 @@ async function createAgreement(req, res) {
             });
         }
 
-        // Check if agreement already exists for this offer
-        const existingAgreement = await Agreement.findOne({ offerId: targetOfferId });
-        if (existingAgreement) {
+        const { agreement, signatures, alreadyExisted } = await ensurePlacementAgreementForOffer({
+            offer,
+            actorId: req.user._id,
+            studentId,
+            employerId,
+            facultySupervisorId,
+            templateVersion,
+            executedDocument
+        });
+
+        if (alreadyExisted) {
             return res.status(409).json({
                 success: false,
                 message: "A tripartite agreement has already been created for this offer.",
-                agreementId: existingAgreement._id
+                agreementId: agreement._id
             });
         }
-
-        const targetStudentId = studentId || offer.studentId?._id;
-        const targetEmployerId = employerId || offer.employerId?._id;
-
-        // Resolve faculty supervisor: passed in body, or find an active faculty supervisor matching student department or primary faculty (FAC-000001)
-        let targetFacultyId = facultySupervisorId;
-        if (!targetFacultyId) {
-            const studentUser = offer.studentId || (await User.findById(targetStudentId));
-            let defaultFaculty = null;
-            if (studentUser && studentUser.department) {
-                defaultFaculty = await User.findOne({
-                    role: "FACULTY_SUPERVISOR",
-                    department: studentUser.department,
-                    isActive: true
-                });
-            }
-            if (!defaultFaculty) {
-                defaultFaculty = await User.findOne({
-                    role: "FACULTY_SUPERVISOR",
-                    $or: [{ uid: "FAC-000001" }, { email: "shreyarawat72@gmail.com" }],
-                    isActive: true
-                });
-            }
-            if (!defaultFaculty) {
-                defaultFaculty = await User.findOne({ role: "FACULTY_SUPERVISOR", isActive: true }).sort({ uid: 1 });
-            }
-            targetFacultyId = defaultFaculty ? defaultFaculty._id : null;
-        }
-
-        if (!targetFacultyId) {
-            return res.status(400).json({
-                success: false,
-                message: "A valid facultySupervisorId is required to formalize tripartite agreements."
-            });
-        }
-
-        const agreement = await Agreement.create({
-            offerId: offer._id,
-            studentId: targetStudentId,
-            employerId: targetEmployerId,
-            facultySupervisorId: targetFacultyId,
-            templateVersion: templateVersion ? String(templateVersion).trim() : "v1.0-NEP2020",
-            status: "PENDING_SIGNATURE",
-            executedDocument: executedDocument ? String(executedDocument).trim() : ""
-        });
-
-        // Resolve employer signer: primaryAdminId on employer, or fallback to req.user if employer
-        let employerSignerId = offer.employerId?.primaryAdminId;
-        if (!employerSignerId && req.user.role === "EMPLOYER_ADMIN") {
-            employerSignerId = req.user._id;
-        } else if (!employerSignerId) {
-            const empDoc = await Employer.findById(targetEmployerId);
-            employerSignerId = empDoc?.primaryAdminId || req.user._id;
-        }
-
-        // Initialize 3 Tripartite Signature entries (Student, Employer, Faculty)
-        const signatures = await Signature.insertMany([
-            {
-                agreementId: agreement._id,
-                signerId: targetStudentId,
-                signerRole: "STUDENT",
-                status: "PENDING"
-            },
-            {
-                agreementId: agreement._id,
-                signerId: employerSignerId,
-                signerRole: "EMPLOYER_ADMIN",
-                status: "PENDING"
-            },
-            {
-                agreementId: agreement._id,
-                signerId: targetFacultyId,
-                signerRole: "FACULTY_SUPERVISOR",
-                status: "PENDING"
-            }
-        ]);
-
-        await AuditEntry.create({
-            actorId: req.user._id,
-            action: "AGREEMENT_CREATED",
-            entityType: "Agreement",
-            entityId: agreement._id,
-            details: {
-                offerId: offer._id,
-                studentId: targetStudentId,
-                employerId: targetEmployerId,
-                facultySupervisorId: targetFacultyId
-            }
-        });
 
         return res.status(201).json({
             success: true,
-            message: "Tripartite agreement generated and signature workflows initialized.",
+            message: agreement.status === "PENDING_SIGNATURE"
+                ? "Tripartite agreement generated and signature workflows initialized."
+                : "Placement agreement created as DRAFT. Assign a Faculty Supervisor to initialize all 3 signatures.",
             agreement,
             signatures
         });
     } catch (error) {
+        if (error.statusCode === 400) {
+            return res.status(400).json({
+                success: false,
+                message: error.message
+            });
+        }
         console.error("createAgreement error:", error);
         return res.status(500).json({
             success: false,
@@ -203,6 +249,7 @@ async function getAgreementById(req, res) {
             .populate("studentId", "name email studentId universityId department")
             .populate("employerId", "companyName name address website primaryAdminId")
             .populate("facultySupervisorId", "name email department")
+            .populate("industrySupervisorId", "name email uid department employerId")
             .populate({
                 path: "offerId",
                 populate: { path: "opportunityId", select: "title type stipend duration location" }
@@ -279,6 +326,7 @@ async function getMyAgreements(req, res) {
             .populate("studentId", "name email studentId universityId department uid")
             .populate("employerId", "companyName organisationName name contactEmail uid")
             .populate("facultySupervisorId", "name email department uid")
+            .populate("industrySupervisorId", "name email uid department employerId")
             .populate({
                 path: "offerId",
                 populate: { path: "opportunityId", select: "title type stipend duration location" }
@@ -390,25 +438,38 @@ async function signAgreement(req, res) {
         signature.signerId = req.user._id;
         await signature.save();
 
-        // Check if all 3 signatures are now SIGNED
-        const remainingPending = await Signature.countDocuments({
-            agreementId: agreement._id,
-            status: { $ne: "SIGNED" }
-        });
+        // Check if all 3 tripartite signatures (Student, Employer, Faculty) are SIGNED and Faculty is assigned
+        const [remainingPending, signedCount] = await Promise.all([
+            Signature.countDocuments({
+                agreementId: agreement._id,
+                status: { $ne: "SIGNED" }
+            }),
+            Signature.countDocuments({
+                agreementId: agreement._id,
+                status: "SIGNED"
+            })
+        ]);
 
         let isFullyExecuted = false;
-        if (remainingPending === 0) {
+        if (agreement.facultySupervisorId && remainingPending === 0 && signedCount >= 3) {
             agreement.status = "EXECUTED";
             agreement.signedAt = new Date();
             await agreement.save();
             isFullyExecuted = true;
 
-            // Auto-accept Offer upon tripartite execution
+            // Auto-accept Offer & Application upon tripartite execution
             if (agreement.offerId) {
-                await Offer.findByIdAndUpdate(agreement.offerId, {
-                    status: "ACCEPTED",
-                    acceptedAt: new Date()
-                });
+                const updatedOffer = await Offer.findByIdAndUpdate(
+                    agreement.offerId,
+                    {
+                        status: "ACCEPTED",
+                        acceptedAt: new Date()
+                    },
+                    { new: true }
+                );
+                if (updatedOffer?.applicationId) {
+                    await Application.findByIdAndUpdate(updatedOffer.applicationId, { status: "ACCEPTED" });
+                }
             }
 
             await AuditEntry.create({
@@ -443,5 +504,6 @@ module.exports = {
     createAgreement,
     getAgreementById,
     getMyAgreements,
-    signAgreement
+    signAgreement,
+    ensurePlacementAgreementForOffer
 };

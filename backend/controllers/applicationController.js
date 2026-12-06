@@ -7,6 +7,7 @@ const Agreement = require("../models/Agreement");
 const Signature = require("../models/Signature");
 const AuditEntry = require("../models/AuditEntry");
 const User = require("../models/User");
+const { ensurePlacementAgreementForOffer } = require("./agreementController");
 const { getDemoConnection } = require("../config/demoDatabase");
 const { getDemoStudentModel } = require("../models/demo/DemoStudent");
 
@@ -530,46 +531,12 @@ async function acceptOffer(req, res) {
             await offer.save();
         }
 
-        // Auto-generate tripartite agreement if not already created
-        let agreement = await Agreement.findOne({ offerId: offer._id });
-        if (!agreement) {
-            const empDoc = await Employer.findById(offer.employerId);
-            const employerSignerId = empDoc?.primaryAdminId || offer.employerId;
-            const studentUser = await User.findById(offer.studentId);
-            let faculty = null;
-            if (studentUser && studentUser.department) {
-                faculty = await User.findOne({
-                    role: "FACULTY_SUPERVISOR",
-                    department: studentUser.department,
-                    isActive: true
-                });
-            }
-            if (!faculty) {
-                faculty = await User.findOne({
-                    role: "FACULTY_SUPERVISOR",
-                    $or: [{ uid: "FAC-000001" }, { email: "shreyarawat72@gmail.com" }],
-                    isActive: true
-                });
-            }
-            if (!faculty) {
-                faculty = await User.findOne({ role: "FACULTY_SUPERVISOR", isActive: true }).sort({ uid: 1 });
-            }
-            if (faculty) {
-                agreement = await Agreement.create({
-                    offerId: offer._id,
-                    studentId: offer.studentId,
-                    employerId: offer.employerId,
-                    facultySupervisorId: faculty._id,
-                    templateVersion: "v1.0-NEP2020",
-                    status: "PENDING_SIGNATURE"
-                });
-                await Signature.insertMany([
-                    { agreementId: agreement._id, signerId: offer.studentId, signerRole: "STUDENT", status: "PENDING" },
-                    { agreementId: agreement._id, signerId: employerSignerId, signerRole: "EMPLOYER_ADMIN", status: "PENDING" },
-                    { agreementId: agreement._id, signerId: faculty._id, signerRole: "FACULTY_SUPERVISOR", status: "PENDING" }
-                ]);
-            }
-        }
+        // Always formalize a placement Agreement when an offer is accepted:
+        // PENDING_SIGNATURE if a Faculty Supervisor exists, otherwise DRAFT awaiting Coordinator assignment.
+        const { agreement } = await ensurePlacementAgreementForOffer({
+            offer,
+            actorId: req.user._id
+        });
 
         await AuditEntry.create({
             actorId: req.user._id,
@@ -580,14 +547,17 @@ async function acceptOffer(req, res) {
                 applicationId: application._id,
                 studentId: req.user._id,
                 opportunityId: application.opportunityId?._id || application.opportunityId,
-                agreementId: agreement?._id || undefined
+                agreementId: agreement?._id || undefined,
+                agreementStatus: agreement?.status || undefined
             },
             ipAddress: req.ip || req.connection?.remoteAddress
         });
 
         return res.status(200).json({
             success: true,
-            message: "Placement offer accepted! Tripartite agreement has been initiated and is awaiting signatures.",
+            message: agreement?.status === "PENDING_SIGNATURE"
+                ? "Placement offer accepted! Tripartite agreement has been initiated and is awaiting signatures."
+                : "Placement offer accepted! Placement recorded as DRAFT and awaiting Faculty Supervisor assignment by the Internship Coordinator.",
             application,
             offer,
             agreement: agreement || null

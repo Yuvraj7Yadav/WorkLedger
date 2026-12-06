@@ -13,11 +13,13 @@ const institutionalRoutes = require('./institutionalRoutes');
 const certificateRoutes = require('./certificateRoutes');
 const accessRequestRoutes = require('./accessRequestRoutes');
 const adminRoutes = require('./adminRoutes');
+const employerRoutes = require('./employerRoutes');
 
 // Mount Authentication & Authorization routes (Issue 1, 2, 3)
 router.use('/auth', authRoutes);
 router.use('/access-requests', accessRequestRoutes);
 router.use('/admin', adminRoutes);
+router.use('/employer', employerRoutes);
 
 // Mount Opportunities & Applications modules (Milestone 2)
 router.use('/opportunities', opportunityRoutes);

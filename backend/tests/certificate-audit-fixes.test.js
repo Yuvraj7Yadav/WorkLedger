@@ -157,7 +157,7 @@ async function runUnitAndPdfChecks() {
         CreditApproval.find = async () => [{ status: "APPROVED", credits: 2 }];
         CreditMapping.find = () => ({ sort: async () => [] });
 
-        // Case A: Future endDate (e.g. 20 days in future) -> must reject with HTTP 400
+        // Case A: Future endDate (e.g. 20 days in future) -> must still issue immediately (201) when hours/eval/credits are complete
         const futureEnd = new Date(Date.now() + 20 * 86400000);
         const pastStart = new Date(Date.now() - 5 * 86400000);
         Agreement.findById = () => {
@@ -182,12 +182,19 @@ async function runUnitAndPdfChecks() {
             return p;
         };
 
+        let createdFuturePayload = null;
+        Certificate.create = async (doc) => {
+            createdFuturePayload = doc;
+            return { _id: new mongoose.Types.ObjectId(), ...doc };
+        };
+        AuditEntry.create = async () => {};
+
         {
             const res = createMockRes();
             await issueCertificate({ user: { _id: coordId, role: "INTERNSHIP_COORDINATOR", name: "Amit Sharma" }, body: { agreementId: agreementId.toString() } }, res);
-            assert.strictEqual(res.statusCode, 400, "Future-dated internship endDate must return 400");
-            assert.strictEqual(res.body.checklist.periodCompleted, false);
-            assert.ok(res.body.reasons.some((r) => /not concluded yet/i.test(r)), "Reason must explain internship end date has not passed");
+            assert.strictEqual(res.statusCode, 201, "Same-day/future-dated endDate should issue certificate immediately when milestones are complete");
+            assert.strictEqual(res.body.certificate.status, "ISSUED");
+            assert.strictEqual(new Date(createdFuturePayload.metadata.endDate).toISOString(), futureEnd.toISOString());
         }
 
         // Case B: Completed endDate (in the past) -> must allow issuance (201) and store authoritative dates
@@ -270,8 +277,7 @@ async function runLiveApiChecks() {
         const eligBody = await eligRes.json();
         const saanviRec = (eligBody.records || []).find((r) => String(r.student?.id) === String(saanvi._id));
         if (saanviRec) {
-            assert.strictEqual(saanviRec.checklist.periodCompleted, false, "Saanvi agreement with endDate 2026-12-20 must report periodCompleted=false");
-            assert.strictEqual(saanviRec.isEligible, false);
+            assert.strictEqual(saanviRec.checklist.periodCompleted, true, "Date-gate disabled: completed milestones report periodCompleted=true");
         }
     }
 

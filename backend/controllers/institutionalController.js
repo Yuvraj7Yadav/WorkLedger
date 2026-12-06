@@ -3,6 +3,7 @@ const User = require("../models/User");
 const Employer = require("../models/Employer");
 const Opportunity = require("../models/Opportunity");
 const Application = require("../models/Application");
+const Offer = require("../models/Offer");
 const Agreement = require("../models/Agreement");
 const Signature = require("../models/Signature");
 const HourLog = require("../models/HourLog");
@@ -10,6 +11,11 @@ const CreditApproval = require("../models/CreditApproval");
 const Evaluation = require("../models/Evaluation");
 const AuditEntry = require("../models/AuditEntry");
 const EmployerVerification = require("../models/EmployerVerification");
+const {
+    assignIndustrySupervisorToCompany,
+    unlinkIndustrySupervisorFromCompany,
+    assignIndustrySupervisorToAgreement
+} = require("../utils/supervisorScope");
 
 // Institutional Configuration Settings (persisted in memory with default fallback)
 let platformSettings = {
@@ -56,6 +62,7 @@ async function getUsers(req, res) {
 
         const users = await User.find(query)
             .select("-passwordHash")
+            .populate("employerId", "organisationName companyName")
             .sort({ createdAt: -1 });
 
         return res.status(200).json({
@@ -139,15 +146,25 @@ async function getEmployers(req, res) {
 
         const enriched = await Promise.all(
             employers.map(async (emp) => {
-                const [oppCount, activeAgreements, latestVerification] = await Promise.all([
+                const [oppCount, activeAgreements, latestVerification, industrySupervisors] = await Promise.all([
                     Opportunity.countDocuments({ employerId: emp._id }),
                     Agreement.countDocuments({ employerId: emp._id, status: "EXECUTED" }),
-                    EmployerVerification.findOne({ employerId: emp._id }).sort({ createdAt: -1 }).populate("verifiedBy", "name email role")
+                    EmployerVerification.findOne({ employerId: emp._id }).sort({ createdAt: -1 }).populate("verifiedBy", "name email role"),
+                    User.find({
+                        role: "INDUSTRY_SUPERVISOR",
+                        employerId: emp._id,
+                        isActive: true,
+                        accountStatus: { $nin: ["PENDING_APPROVAL", "SUSPENDED", "REJECTED"] }
+                    })
+                        .select("_id name email uid department")
+                        .sort({ name: 1 })
+                        .lean()
                 ]);
                 const obj = emp.toObject();
                 obj.opportunityCount = oppCount;
                 obj.activePlacements = activeAgreements;
                 obj.latestVerification = latestVerification;
+                obj.industrySupervisors = industrySupervisors;
                 return obj;
             })
         );
@@ -271,10 +288,26 @@ async function getPlacements(req, res) {
             })
         );
 
+        const agreementOfferIds = agreements.map((a) => a.offerId?._id || a.offerId).filter(Boolean);
+        const acceptedOfferQuery = {
+            status: "ACCEPTED",
+            _id: { $nin: agreementOfferIds }
+        };
+        if (query.studentId) {
+            acceptedOfferQuery.studentId = query.studentId;
+        }
+        const pendingFormalizationOffers = await Offer.find(acceptedOfferQuery)
+            .populate("studentId", "name email studentId universityId department")
+            .populate("employerId", "organisationName companyName name contactEmail")
+            .populate("opportunityId", "title type stipend location duration")
+            .sort({ acceptedAt: -1, createdAt: -1 })
+            .lean();
+
         return res.status(200).json({
             success: true,
             count: enriched.length,
-            placements: enriched
+            placements: enriched,
+            pendingFormalizationOffers
         });
     } catch (error) {
         console.error("getPlacements error:", error);
@@ -318,15 +351,35 @@ async function assignFacultySupervisor(req, res) {
         }
 
         const previousSupervisor = agreement.facultySupervisorId;
+        const previousStatus = agreement.status;
         agreement.facultySupervisorId = faculty._id;
+        if (agreement.status === "DRAFT" || agreement.status === "EXECUTED") {
+            agreement.status = "PENDING_SIGNATURE";
+            agreement.signedAt = null;
+        }
         await agreement.save();
 
-        // Update signature document for faculty supervisor
-        await Signature.findOneAndUpdate(
-            { agreementId: agreement._id, signerRole: "FACULTY_SUPERVISOR" },
-            { signerId: faculty._id, status: "PENDING", signedAt: null, signatureReference: null },
-            { upsert: true }
-        );
+        // Ensure Student & Employer signature slots exist and assign/reset Faculty signature slot
+        const empDoc = await Employer.findById(agreement.employerId).select("primaryAdminId");
+        await Promise.all([
+            Signature.findOneAndUpdate(
+                { agreementId: agreement._id, signerRole: "STUDENT" },
+                { $setOnInsert: { signerId: agreement.studentId, status: "PENDING" } },
+                { upsert: true }
+            ),
+            empDoc?.primaryAdminId
+                ? Signature.findOneAndUpdate(
+                      { agreementId: agreement._id, signerRole: "EMPLOYER_ADMIN" },
+                      { $setOnInsert: { signerId: empDoc.primaryAdminId, status: "PENDING" } },
+                      { upsert: true }
+                  )
+                : Promise.resolve(),
+            Signature.findOneAndUpdate(
+                { agreementId: agreement._id, signerRole: "FACULTY_SUPERVISOR" },
+                { signerId: faculty._id, status: "PENDING", signedAt: null, signatureReference: null },
+                { upsert: true }
+            )
+        ]);
 
         await AuditEntry.create({
             actorId: req.user._id,
@@ -335,6 +388,8 @@ async function assignFacultySupervisor(req, res) {
             entityId: agreement._id,
             details: {
                 previousSupervisor,
+                previousStatus,
+                newStatus: agreement.status,
                 assignedSupervisor: faculty._id,
                 facultyName: faculty.name
             }
@@ -357,15 +412,30 @@ async function assignFacultySupervisor(req, res) {
 
 /**
  * GET /api/institutional/industry-supervisors
- * Lists active INDUSTRY_SUPERVISOR accounts for coordinator placement assignment
+ * Lists active INDUSTRY_SUPERVISOR accounts for coordinator/admin assignment
  */
 async function getIndustrySupervisors(req, res) {
     try {
-        const supervisors = await User.find({
+        const { employerId, unlinkedOnly } = req.query || {};
+        const query = {
             role: "INDUSTRY_SUPERVISOR",
             isActive: true,
             accountStatus: { $nin: ["PENDING_APPROVAL", "SUSPENDED", "REJECTED"] }
-        })
+        };
+
+        if (unlinkedOnly === "true") {
+            query.employerId = null;
+        } else if (employerId) {
+            if (!mongoose.Types.ObjectId.isValid(employerId)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid employerId query filter."
+                });
+            }
+            query.employerId = employerId;
+        }
+
+        const supervisors = await User.find(query)
             .select("_id name email uid department employerId isActive accountStatus")
             .populate("employerId", "organisationName companyName")
             .sort({ name: 1 })
@@ -387,108 +457,104 @@ async function getIndustrySupervisors(req, res) {
 }
 
 /**
+ * PATCH /api/institutional/employers/:id/assign-industry-supervisor
+ * Admin or Coordinator binds an active INDUSTRY_SUPERVISOR directly to an Employer company
+ */
+async function assignEmployerIndustrySupervisor(req, res) {
+    try {
+        const result = await assignIndustrySupervisorToCompany({
+            employerId: req.params.id,
+            industrySupervisorId: req.body?.industrySupervisorId,
+            actorId: req.user._id,
+            ipAddress: req.ip,
+            allowReassignBetweenCompanies: true,
+            models: { User, Employer, Agreement, AuditEntry }
+        });
+
+        if (result.error) {
+            return res.status(result.error.status).json({
+                success: false,
+                message: result.error.message
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: `Industry supervisor ${result.supervisor.name} assigned to ${result.employer.organisationName}.`,
+            supervisor: result.supervisor,
+            employerId: result.employer._id
+        });
+    } catch (error) {
+        console.error("assignEmployerIndustrySupervisor error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to assign industry supervisor to company.",
+            error: error.message
+        });
+    }
+}
+
+/**
+ * DELETE /api/institutional/employers/:id/industry-supervisors/:supervisorId
+ * Admin or Coordinator unlinks an INDUSTRY_SUPERVISOR from an Employer company
+ */
+async function unlinkEmployerIndustrySupervisor(req, res) {
+    try {
+        const result = await unlinkIndustrySupervisorFromCompany({
+            employerId: req.params.id,
+            industrySupervisorId: req.params.supervisorId,
+            actorId: req.user._id,
+            ipAddress: req.ip,
+            models: { User, Employer, Agreement, AuditEntry }
+        });
+
+        if (result.error) {
+            return res.status(result.error.status).json({
+                success: false,
+                message: result.error.message
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: `Industry supervisor ${result.supervisorName} unlinked from ${result.employer.organisationName}.`
+        });
+    } catch (error) {
+        console.error("unlinkEmployerIndustrySupervisor error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to unlink industry supervisor from company.",
+            error: error.message
+        });
+    }
+}
+
+/**
  * PATCH /api/institutional/agreements/:id/assign-industry-supervisor
  * Coordinator assigns or updates an active INDUSTRY_SUPERVISOR on an EXECUTED placement agreement
  */
 async function assignIndustrySupervisor(req, res) {
     try {
-        const { id } = req.params;
-        const { industrySupervisorId } = req.body;
-
-        if (!industrySupervisorId) {
-            return res.status(400).json({
-                success: false,
-                message: "Validation Error: industrySupervisorId is required."
-            });
-        }
-
-        if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(industrySupervisorId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid ID format for agreement or industry supervisor."
-            });
-        }
-
-        const agreement = await Agreement.findById(id);
-        if (!agreement) {
-            return res.status(404).json({
-                success: false,
-                message: "Agreement not found."
-            });
-        }
-
-        if (agreement.status !== "EXECUTED") {
-            return res.status(400).json({
-                success: false,
-                message: `Industry supervisor can only be assigned to an EXECUTED placement agreement (current status: '${agreement.status}').`
-            });
-        }
-
-        const supervisor = await User.findById(industrySupervisorId);
-        if (!supervisor) {
-            return res.status(404).json({
-                success: false,
-                message: "Industry supervisor user not found."
-            });
-        }
-
-        if (supervisor.role !== "INDUSTRY_SUPERVISOR") {
-            return res.status(400).json({
-                success: false,
-                message: `Selected user (${supervisor.name}) does not have the INDUSTRY_SUPERVISOR role.`
-            });
-        }
-
-        if (
-            !supervisor.isActive ||
-            ["PENDING_APPROVAL", "SUSPENDED", "REJECTED"].includes(supervisor.accountStatus)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: "Cannot assign an inactive or unapproved Industry Supervisor account."
-            });
-        }
-
-        const previousIndustrySupervisorId = agreement.industrySupervisorId || null;
-        if (
-            previousIndustrySupervisorId &&
-            previousIndustrySupervisorId.toString() === supervisor._id.toString()
-        ) {
-            return res.status(409).json({
-                success: false,
-                message: `Industry supervisor ${supervisor.name} is already assigned to this placement agreement.`
-            });
-        }
-
-        agreement.industrySupervisorId = supervisor._id;
-        await agreement.save();
-
-        await AuditEntry.create({
+        const result = await assignIndustrySupervisorToAgreement({
+            agreementId: req.params.id,
+            industrySupervisorId: req.body?.industrySupervisorId,
             actorId: req.user._id,
-            action: "INDUSTRY_SUPERVISOR_ASSIGNED",
-            entityType: "Agreement",
-            entityId: agreement._id,
-            details: {
-                previousIndustrySupervisorId,
-                assignedIndustrySupervisorId: supervisor._id,
-                supervisorName: supervisor.name,
-                supervisorUid: supervisor.uid || null,
-                studentId: agreement.studentId,
-                employerId: agreement.employerId
-            },
-            ipAddress: req.ip
+            ipAddress: req.ip,
+            requireSameEmployer: false,
+            models: { Agreement, User, AuditEntry }
         });
 
-        const populatedAgreement = await Agreement.findById(agreement._id)
-            .populate("studentId", "name email studentId universityId department")
-            .populate("employerId", "organisationName companyName name contactEmail")
-            .populate("facultySupervisorId", "name email department")
-            .populate("industrySupervisorId", "name email uid department employerId");
+        if (result.error) {
+            return res.status(result.error.status).json({
+                success: false,
+                message: result.error.message
+            });
+        }
 
         return res.status(200).json({
             success: true,
-            message: `Industry supervisor ${supervisor.name} assigned successfully to placement agreement.`,
-            agreement: populatedAgreement
+            message: `Industry supervisor ${result.supervisor.name} assigned successfully to placement agreement.`,
+            agreement: result.agreement
         });
     } catch (error) {
         console.error("assignIndustrySupervisor error:", error);
@@ -775,6 +841,8 @@ module.exports = {
     getPlacements,
     assignFacultySupervisor,
     getIndustrySupervisors,
+    assignEmployerIndustrySupervisor,
+    unlinkEmployerIndustrySupervisor,
     assignIndustrySupervisor,
     getFacultyWorkload,
     getInstitutionalAnalytics,

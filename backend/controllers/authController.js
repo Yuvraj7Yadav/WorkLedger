@@ -8,6 +8,7 @@ const AccountInvitation = require("../models/AccountInvitation");
 const Employer = require("../models/Employer");
 const { sendOtpEmail } = require("../services/emailService");
 const { generateToken } = require("../utils/jwt");
+const { resolveEmployerForSupervisorMeta } = require("../utils/supervisorScope");
 const {
     ROLE_USER_TYPE_MAP,
     ROLE_PERMISSIONS,
@@ -1118,6 +1119,9 @@ async function activateAccount(req, res) {
         const fullName = meta.fullName || meta.contactPersonName || meta.name || "Authorized Member";
         const companyName = meta.companyName || "Partner Organization";
         const department = meta.department || (userType === "EXTERNAL" ? companyName : "Academic Administration");
+        const resolvedEmployerId = assignedRole === "INDUSTRY_SUPERVISOR"
+            ? await resolveEmployerForSupervisorMeta({ meta, EmployerModel: Employer })
+            : null;
 
         let user;
         if (existingUser) {
@@ -1126,6 +1130,9 @@ async function activateAccount(req, res) {
             existingUser.role = assignedRole;
             existingUser.userType = userType;
             existingUser.department = department;
+            if (resolvedEmployerId) {
+                existingUser.employerId = resolvedEmployerId;
+            }
             existingUser.accountStatus = "ACTIVE";
             existingUser.isActive = true;
             user = await existingUser.save();
@@ -1137,6 +1144,7 @@ async function activateAccount(req, res) {
                 role: assignedRole,
                 userType,
                 department,
+                employerId: resolvedEmployerId || null,
                 accountStatus: "ACTIVE",
                 isActive: true,
                 externalIdentityRef: userType === "EXTERNAL" ? `EXT-${Date.now()}` : undefined,

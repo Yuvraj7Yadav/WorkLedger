@@ -137,7 +137,7 @@ async function findRequestById(id) {
  * Issues a fresh single-use invitation token, invalidates prior unused tokens,
  * persists request token metadata, and dispatches the activation email.
  */
-async function issueFreshInvitation({ requestDoc, requestType, adminUserId, nextStatus }) {
+async function issueFreshInvitation({ requestDoc, requestType, adminUserId, nextStatus, extraMetadata = {} }) {
     const { isEmployer, email, recipientName, targetRole } = extractRequestContact(requestDoc, requestType);
 
     const rawToken = crypto.randomBytes(32).toString("hex");
@@ -156,7 +156,10 @@ async function issueFreshInvitation({ requestDoc, requestType, adminUserId, next
         tokenHash,
         requestType,
         requestId: requestDoc._id,
-        metadata: buildInvitationMetadata(requestDoc, isEmployer, recipientName),
+        metadata: {
+            ...buildInvitationMetadata(requestDoc, isEmployer, recipientName),
+            ...extraMetadata
+        },
         expiresAt,
         isUsed: false,
         invitedBy: adminUserId
@@ -177,7 +180,7 @@ async function issueFreshInvitation({ requestDoc, requestType, adminUserId, next
         recipientName,
         role: targetRole,
         invitationUrl,
-        companyName: isEmployer ? requestDoc.companyName : undefined
+        companyName: isEmployer ? requestDoc.companyName : extraMetadata.companyName
     });
 
     const emailSent = Boolean(emailResult && emailResult.success === true);
@@ -455,5 +458,6 @@ module.exports = {
     getAllAccessRequests,
     approveAccessRequest,
     rejectAccessRequest,
-    resendAccessRequestInvitation
+    resendAccessRequestInvitation,
+    issueFreshInvitation
 };

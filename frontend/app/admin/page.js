@@ -84,6 +84,9 @@ export default function AdminDashboard() {
   const [userSearch, setUserSearch] = useState("");
   const [placements, setPlacements] = useState([]);
   const [facultyList, setFacultyList] = useState([]);
+  const [employersList, setEmployersList] = useState([]);
+  const [industrySupervisorsList, setIndustrySupervisorsList] = useState([]);
+  const [selectedCompanySupMap, setSelectedCompanySupMap] = useState({});
   const [analytics, setAnalytics] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [report, setReport] = useState(null);
@@ -125,7 +128,9 @@ export default function AdminDashboard() {
           reportRes,
           creditsRes,
           settingsRes,
-          accessReqsRes
+          accessReqsRes,
+          employersRes,
+          indSupsRes
         ] = await Promise.all([
           api.get("/api/dashboard/stats").catch(() => null),
           api.get("/api/institutional/users").catch(() => ({ users: [] })),
@@ -140,7 +145,13 @@ export default function AdminDashboard() {
           api.get("/api/institutional/settings").catch(() => null),
           role === "ADMIN"
             ? api.get("/api/admin/access-requests").catch(() => ({ counts: {}, employerRequests: [], staffRequests: [] }))
-            : Promise.resolve({ counts: {}, employerRequests: [], staffRequests: [] })
+            : Promise.resolve({ counts: {}, employerRequests: [], staffRequests: [] }),
+          role === "ADMIN"
+            ? api.get("/api/institutional/employers").catch(() => ({ employers: [] }))
+            : Promise.resolve({ employers: [] }),
+          role === "ADMIN"
+            ? api.get("/api/institutional/industry-supervisors").catch(() => ({ supervisors: [] }))
+            : Promise.resolve({ supervisors: [] })
         ]);
 
         if (isMounted) {
@@ -154,6 +165,8 @@ export default function AdminDashboard() {
           if (creditsRes?.approvals) setPendingCredits(creditsRes.approvals);
           if (settingsRes?.settings) setSettings(settingsRes.settings);
           if (accessReqsRes) setAccessRequests(accessReqsRes);
+          if (employersRes?.employers) setEmployersList(employersRes.employers);
+          if (indSupsRes?.supervisors) setIndustrySupervisorsList(indSupsRes.supervisors);
         }
       } catch (err) {
         console.error("Admin dashboard data load error:", err);
@@ -181,6 +194,46 @@ export default function AdminDashboard() {
     } catch (err) {
       console.error("Toggle status error:", err);
       setActionMessage(`Error: ${err.message || "Failed to update user status."}`);
+    }
+  };
+
+  const handleAssignCompanySupervisor = async (employerId, employerName) => {
+    const supervisorId = selectedCompanySupMap[employerId];
+    if (!supervisorId) return;
+    try {
+      setIsProcessingRequest(true);
+      const res = await api.patch(`/api/institutional/employers/${employerId}/assign-industry-supervisor`, {
+        industrySupervisorId: supervisorId
+      });
+      setSelectedCompanySupMap((prev) => ({ ...prev, [employerId]: "" }));
+      showActionNotice(
+        res?.message || `Industry supervisor assigned to ${employerName}.`,
+        "success",
+        { autoClearMs: 5000 }
+      );
+      setRefreshIndex((prev) => prev + 1);
+    } catch (err) {
+      showActionNotice(`Error: ${err.message || "Failed to assign industry supervisor to company."}`, "error");
+    } finally {
+      setIsProcessingRequest(false);
+    }
+  };
+
+  const handleUnlinkCompanySupervisor = async (employerId, supervisorId, supervisorName, employerName) => {
+    if (!window.confirm(`Unlink ${supervisorName} from ${employerName}?`)) return;
+    try {
+      setIsProcessingRequest(true);
+      const res = await api.delete(`/api/institutional/employers/${employerId}/industry-supervisors/${supervisorId}`);
+      showActionNotice(
+        res?.message || `Industry supervisor ${supervisorName} unlinked from ${employerName}.`,
+        "success",
+        { autoClearMs: 5000 }
+      );
+      setRefreshIndex((prev) => prev + 1);
+    } catch (err) {
+      showActionNotice(`Error: ${err.message || "Failed to unlink industry supervisor."}`, "error");
+    } finally {
+      setIsProcessingRequest(false);
     }
   };
 
@@ -836,6 +889,117 @@ export default function AdminDashboard() {
               </div>
             )}
           </div>
+          {/* Partner Companies & Industry Supervisors */}
+          <div className="p-6 rounded-2xl border bg-[var(--wl-surface)] border-[var(--wl-border)]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h2 className="text-base font-bold text-[var(--wl-text)]">Employer Companies &amp; Industry Supervisors</h2>
+                <p className="text-xs text-[var(--wl-text-muted)]">
+                  Bind active Industry Supervisors directly to verified partner companies (such as Infosys or Acme Technologies)
+                </p>
+              </div>
+              <span className="text-xs font-mono text-[var(--wl-text-muted)]">
+                {employersList.length} Companies &bull; {industrySupervisorsList.length} Active Supervisors
+              </span>
+            </div>
+
+            {employersList.length === 0 ? (
+              <div className="p-6 text-center border border-dashed border-[var(--wl-border)] rounded-xl text-xs text-[var(--wl-text-muted)]">
+                No registered employer partner companies found.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[var(--wl-border-subtle)]">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--wl-border)] text-[var(--wl-text-muted)] uppercase tracking-wider text-[11px] bg-[var(--wl-recessed)]">
+                      <th className="py-2.5 px-3">Company / Employer</th>
+                      <th className="py-2.5 px-3">Primary Admin Email</th>
+                      <th className="py-2.5 px-3">Linked Industry Supervisors</th>
+                      <th className="py-2.5 px-3">Assign Supervisor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#262e38]">
+                    {employersList.map((emp) => {
+                      const empName = emp.organisationName || emp.companyName || "Employer";
+                      const linkedSups = emp.industrySupervisors || [];
+                      const linkedIds = new Set(linkedSups.map((s) => s._id));
+                      const candidateSups = industrySupervisorsList.filter((s) => !linkedIds.has(s._id));
+                      return (
+                        <tr key={emp._id} className="hover:bg-[var(--wl-surface-alt)] transition-colors">
+                          <td className="py-3 px-3">
+                            <span className="font-semibold text-[var(--wl-text)] block">{empName}</span>
+                            <span className="text-[10px] text-emerald-500 font-bold uppercase">
+                              {emp.verificationStatus} &bull; {emp.activePlacements || 0} Executed
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 font-mono text-[11px] text-[var(--wl-text-secondary)]">
+                            {emp.contactEmail || emp.primaryAdminId?.email || "—"}
+                          </td>
+                          <td className="py-3 px-3">
+                            {linkedSups.length === 0 ? (
+                              <span className="text-[11px] text-amber-500">None assigned</span>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {linkedSups.map((sup) => (
+                                  <span
+                                    key={sup._id}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-medium"
+                                  >
+                                    {sup.name} ({sup.uid || sup.email})
+                                    <button
+                                      type="button"
+                                      disabled={isProcessingRequest}
+                                      onClick={() => handleUnlinkCompanySupervisor(emp._id, sup._id, sup.name, empName)}
+                                      className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                                      title="Unlink supervisor"
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                aria-label={`Select industry supervisor for ${empName}`}
+                                value={selectedCompanySupMap[emp._id] || ""}
+                                onChange={(e) =>
+                                  setSelectedCompanySupMap((prev) => ({
+                                    ...prev,
+                                    [emp._id]: e.target.value
+                                  }))
+                                }
+                                className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs max-w-[230px]"
+                              >
+                                <option value="">Select Supervisor...</option>
+                                {candidateSups.map((sup) => (
+                                  <option key={sup._id} value={sup._id}>
+                                    {sup.name} ({sup.uid || sup.email})
+                                    {sup.employerId?.organisationName ? ` · ${sup.employerId.organisationName}` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!selectedCompanySupMap[emp._id] || isProcessingRequest}
+                                onClick={() => handleAssignCompanySupervisor(emp._id, empName)}
+                                className="px-2.5 py-1 rounded bg-[#FF7900] hover:bg-[#FF8C24] disabled:opacity-50 text-white font-semibold text-xs cursor-pointer"
+                              >
+                                Assign
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           {/* #users: User Directory */}
           <div
             id="users"
@@ -902,7 +1066,14 @@ export default function AdminDashboard() {
                           {u.role}
                         </span>
                       </td>
-                      <td className="py-2.5 px-2 text-[var(--wl-text-muted)] break-words">{u.department || "—"}</td>
+                      <td className="py-2.5 px-2 text-[var(--wl-text-muted)] break-words">
+                        {u.department || "—"}
+                        {u.employerId?.organisationName && (
+                          <span className="block text-[10px] text-emerald-400 font-semibold">
+                            Company: {u.employerId.organisationName}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-2.5 px-2">
                         <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${u.isActive !== false ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30" : "bg-rose-500/15 text-rose-500 border border-rose-500/30"}`}>
                           {u.isActive !== false ? "Active" : "Inactive"}
