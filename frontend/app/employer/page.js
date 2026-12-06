@@ -806,7 +806,7 @@ export default function EmployerDashboard() {
                                   aria-label="Select company industry supervisor"
                                   value={selectedAgreementSupervisor}
                                   onChange={(e) => setSelectedAgreementSupervisor(e.target.value)}
-                                  className="bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs"
+                                  className="max-w-[210px] min-w-0 bg-[var(--wl-recessed)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded px-2 py-1 text-xs"
                                 >
                                   <option value="">Select Supervisor...</option>
                                   {companySupervisors.assignedSupervisors.map((sup) => (
@@ -910,8 +910,8 @@ export default function EmployerDashboard() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left: Assigned to Company + Link Existing Unassigned Supervisor */}
-          <div className="space-y-4">
-            <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3">
+          <div className="space-y-4 min-w-0">
+            <div className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3 min-w-0 overflow-hidden">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--wl-text-secondary)]">
                 Assigned Company Supervisors ({companySupervisors.assignedSupervisors.length})
               </h3>
@@ -958,12 +958,12 @@ export default function EmployerDashboard() {
                     No unlinked Industry Supervisors available right now. Use the invitation form to onboard one for your company.
                   </p>
                 ) : (
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex flex-col gap-2.5 min-w-0">
                     <select
                       aria-label="Select available industry supervisor"
                       value={selectedAvailableSupervisor}
                       onChange={(e) => setSelectedAvailableSupervisor(e.target.value)}
-                      className="flex-1 bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
+                      className="w-full min-w-0 bg-[var(--wl-surface)] border border-[var(--wl-border)] text-[var(--wl-text)] rounded-lg px-2.5 py-2 text-xs"
                     >
                       <option value="">Choose unlinked supervisor...</option>
                       {companySupervisors.availableSupervisors.map((sup) => (
@@ -976,7 +976,7 @@ export default function EmployerDashboard() {
                       type="button"
                       disabled={!selectedAvailableSupervisor || supervisorSubmitting}
                       onClick={handleLinkSupervisor}
-                      className="px-3.5 py-2 rounded-lg bg-[#FF7900] hover:bg-[#FF8C24] disabled:opacity-50 text-white font-semibold text-xs cursor-pointer shrink-0"
+                      className="self-start px-3.5 py-2 rounded-lg bg-[#FF7900] hover:bg-[#FF8C24] disabled:opacity-50 text-white font-semibold text-xs whitespace-nowrap cursor-pointer"
                     >
                       Assign to Company
                     </button>
@@ -1007,7 +1007,7 @@ export default function EmployerDashboard() {
           {/* Right: Invite New Industry Supervisor */}
           <form
             onSubmit={handleInviteSupervisor}
-            className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3"
+            className="p-4 rounded-xl bg-[var(--wl-recessed)] border border-[var(--wl-border)] space-y-3 min-w-0"
           >
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--wl-text-secondary)]">

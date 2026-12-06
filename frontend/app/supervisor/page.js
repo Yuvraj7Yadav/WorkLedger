@@ -445,23 +445,23 @@ export default function SupervisorDashboard() {
                       <td className="py-3 px-3 text-[var(--wl-text-secondary)]">
                         {agreement?.offerId?.opportunityId?.title || agreement?.templateVersion || "Industrial Training"}
                       </td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
                           {status || "ACTIVE"}
                         </span>
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="py-3 px-3 whitespace-nowrap">
                         {existingEval && ["SUBMITTED", "COMPLETED"].includes(existingEval.status) ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                          <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-400 border border-purple-500/30">
                             Submitted ({existingEval.score}/100)
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                          <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
                             Pending
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-3 text-right">
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -472,7 +472,7 @@ export default function SupervisorDashboard() {
                             setEvalFeedback(null);
                             navigateToSection("evaluations");
                           }}
-                          className="px-2.5 py-1 text-[11px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 text-purple-400 border border-purple-500/30 rounded-lg transition-colors cursor-pointer"
+                          className="inline-flex items-center justify-center whitespace-nowrap px-2.5 py-1 text-[11px] font-semibold bg-purple-500/15 hover:bg-purple-500/25 text-purple-400 border border-purple-500/30 rounded-lg transition-colors cursor-pointer"
                         >
                           {existingEval && ["SUBMITTED", "COMPLETED"].includes(existingEval.status)
                             ? "View Evaluation"
