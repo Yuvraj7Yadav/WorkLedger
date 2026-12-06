@@ -107,6 +107,8 @@ export default function AdminDashboard() {
 
   const [loading, setLoading] = useState(true);
   const [actionMessage, setActionMessage] = useState("");
+  const [actionMessageType, setActionMessageType] = useState("success");
+  const [accessRequestNotice, setAccessRequestNotice] = useState(null);
   const [refreshIndex, setRefreshIndex] = useState(0);
 
   useEffect(() => {
@@ -224,21 +226,54 @@ export default function AdminDashboard() {
     }
   };
 
-  // Access Requests Approval & Rejection Handlers (Admin only)
+  const showActionNotice = (message, type = "success", { autoClearMs = 5000, scope = "global" } = {}) => {
+    setActionMessage(message);
+    setActionMessageType(type);
+    if (scope === "access-requests") {
+      setAccessRequestNotice({ message, type });
+    }
+    if (autoClearMs > 0) {
+      setTimeout(() => {
+        setActionMessage((prev) => (prev === message ? "" : prev));
+        if (scope === "access-requests") {
+          setAccessRequestNotice((prev) => (prev?.message === message ? null : prev));
+        }
+      }, autoClearMs);
+    }
+  };
+
+  // Access Requests Approval, Rejection, and Resend Invitation Handlers (Admin only)
   const handleApproveAccessRequest = async (requestId, recipientEmail) => {
     if (!window.confirm(`Approve access request and dispatch invitation link to ${recipientEmail}?`)) {
       return;
     }
     try {
       setIsProcessingRequest(true);
+      setActionMessageType("success");
       setActionMessage("Approving access request and dispatching invitation...");
       const res = await api.patch(`/api/admin/access-requests/${requestId}/approve`);
-      setActionMessage(res.message || `Access request approved! Invitation sent to ${recipientEmail}.`);
+      if (res?.emailSent === false) {
+        const detail = res.emailError ? ` (${res.emailError})` : "";
+        showActionNotice(
+          `Access request approved, but the activation email could not be delivered.${detail} Please retry with "Resend Invite" or check email provider settings.`,
+          "warning",
+          { autoClearMs: 0, scope: "access-requests" }
+        );
+      } else {
+        showActionNotice(
+          res?.message || `Access request approved successfully. Activation invitation sent to ${recipientEmail}.`,
+          "success",
+          { autoClearMs: 5000, scope: "access-requests" }
+        );
+      }
       setRefreshIndex((prev) => prev + 1);
-      setTimeout(() => setActionMessage(""), 5000);
     } catch (err) {
       console.error("Approve request error:", err);
-      setActionMessage(`Error: ${err.message || "Failed to approve access request."}`);
+      showActionNotice(
+        `Error: ${err.message || "Failed to approve access request."}`,
+        "error",
+        { autoClearMs: 0, scope: "access-requests" }
+      );
     } finally {
       setIsProcessingRequest(false);
     }
@@ -253,19 +288,134 @@ export default function AdminDashboard() {
     }
     try {
       setIsProcessingRequest(true);
+      setActionMessageType("success");
       setActionMessage("Rejecting access request...");
-      await api.patch(`/api/admin/access-requests/${requestId}/reject`, {
+      const res = await api.patch(`/api/admin/access-requests/${requestId}/reject`, {
         rejectionReason: reason.trim()
       });
-      setActionMessage(`Access request for ${recipientEmail} has been rejected.`);
+      if (res?.emailSent === false) {
+        const detail = res.emailError ? ` (${res.emailError})` : "";
+        showActionNotice(
+          `Access request rejected, but the rejection notification email could not be delivered.${detail} Please notify ${recipientEmail} manually.`,
+          "warning",
+          { autoClearMs: 0, scope: "access-requests" }
+        );
+      } else {
+        showActionNotice(
+          res?.message || `Access request rejected successfully. Notification email sent to ${recipientEmail}.`,
+          "success",
+          { autoClearMs: 5000, scope: "access-requests" }
+        );
+      }
       setRefreshIndex((prev) => prev + 1);
-      setTimeout(() => setActionMessage(""), 5000);
     } catch (err) {
       console.error("Reject request error:", err);
-      setActionMessage(`Error: ${err.message || "Failed to reject access request."}`);
+      showActionNotice(
+        `Error: ${err.message || "Failed to reject access request."}`,
+        "error",
+        { autoClearMs: 0, scope: "access-requests" }
+      );
     } finally {
       setIsProcessingRequest(false);
     }
+  };
+
+  const handleResendInvitation = async (requestId, recipientEmail) => {
+    if (!window.confirm(`Generate a new activation token and resend invitation email to ${recipientEmail}?`)) {
+      return;
+    }
+    try {
+      setIsProcessingRequest(true);
+      setActionMessageType("success");
+      setActionMessage(`Generating fresh invitation and resending email to ${recipientEmail}...`);
+      const res = await api.post(`/api/admin/access-requests/${requestId}/resend-invitation`, {});
+      if (res?.emailSent === false) {
+        const detail = res.emailError ? ` (${res.emailError})` : "";
+        showActionNotice(
+          `Fresh invitation token generated, but the activation email could not be delivered.${detail} Please retry or check email provider settings.`,
+          "warning",
+          { autoClearMs: 0, scope: "access-requests" }
+        );
+      } else {
+        showActionNotice(
+          res?.message || `Fresh activation invitation has been sent to ${recipientEmail}.`,
+          "success",
+          { autoClearMs: 5000, scope: "access-requests" }
+        );
+      }
+      setRefreshIndex((prev) => prev + 1);
+    } catch (err) {
+      console.error("Resend invitation error:", err);
+      if (err?.status === 502 || err?.data?.emailSent === false) {
+        const detail = err.data?.emailError ? ` (${err.data.emailError})` : "";
+        showActionNotice(
+          `Activation email could not be delivered to ${recipientEmail}.${detail} Please retry or check email provider settings.`,
+          "warning",
+          { autoClearMs: 0, scope: "access-requests" }
+        );
+      } else {
+        showActionNotice(
+          `Error: ${err.message || "Failed to resend activation invitation."}`,
+          "error",
+          { autoClearMs: 0, scope: "access-requests" }
+        );
+      }
+    } finally {
+      setIsProcessingRequest(false);
+    }
+  };
+
+  const renderAccessRequestActions = (req, recipientEmail) => {
+    if (req.status === "PENDING") {
+      return (
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          <button
+            type="button"
+            disabled={isProcessingRequest}
+            onClick={() => handleApproveAccessRequest(req._id, recipientEmail)}
+            className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm disabled:opacity-50"
+          >
+            Approve &amp; Invite
+          </button>
+          <button
+            type="button"
+            disabled={isProcessingRequest}
+            onClick={() => handleRejectAccessRequest(req._id, recipientEmail)}
+            className="px-2 py-1 rounded text-[10px] font-semibold bg-[var(--wl-surface-alt)] hover:bg-rose-500/15 hover:text-rose-500 text-[var(--wl-text-secondary)] border border-[var(--wl-border)] cursor-pointer transition disabled:opacity-50"
+          >
+            Reject
+          </button>
+        </div>
+      );
+    }
+
+    if (req.status === "APPROVED" && !req.activatedUserId) {
+      return (
+        <div className="flex flex-col items-end gap-1">
+          <button
+            type="button"
+            disabled={isProcessingRequest}
+            onClick={() => handleResendInvitation(req._id, recipientEmail)}
+            className="px-2.5 py-1 rounded text-[10px] font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 cursor-pointer transition disabled:opacity-50"
+          >
+            Resend Invite
+          </button>
+          <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
+            {req.reviewedBy?.name ? `Reviewed by ${req.reviewedBy.name}` : "Awaiting activation"}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
+        {req.activatedUserId
+          ? `Activated${req.reviewedBy?.name ? ` (${req.reviewedBy.name})` : ""}`
+          : req.reviewedBy?.name
+            ? `Reviewed by ${req.reviewedBy.name}`
+            : "Processed"}
+      </span>
+    );
   };
 
   // Filtered users for directory
@@ -316,8 +466,24 @@ export default function AdminDashboard() {
       </div>
 
       {actionMessage && (
-        <div className={`p-3 rounded-xl text-xs font-semibold ${actionMessage.startsWith("Error") ? "bg-rose-500/15 border border-rose-500/30 text-rose-500" : "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500"}`}>
-          {actionMessage}
+        <div
+          className={`p-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
+            actionMessageType === "error" || actionMessage.startsWith("Error")
+              ? "bg-rose-500/15 border border-rose-500/30 text-rose-500"
+              : actionMessageType === "warning"
+                ? "bg-amber-500/15 border border-amber-500/40 text-amber-400"
+                : "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500"
+          }`}
+        >
+          <span>{actionMessage}</span>
+          <button
+            type="button"
+            onClick={() => setActionMessage("")}
+            className="text-[11px] opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded cursor-pointer"
+            aria-label="Dismiss notification"
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -474,6 +640,28 @@ export default function AdminDashboard() {
               </div>
             </div>
 
+            {accessRequestNotice && (
+              <div
+                className={`mb-4 p-3 rounded-xl text-xs font-semibold flex items-center justify-between gap-3 ${
+                  accessRequestNotice.type === "error"
+                    ? "bg-rose-500/15 border border-rose-500/30 text-rose-500"
+                    : accessRequestNotice.type === "warning"
+                      ? "bg-amber-500/15 border border-amber-500/40 text-amber-400"
+                      : "bg-emerald-500/15 border border-emerald-500/30 text-emerald-500"
+                }`}
+              >
+                <span>{accessRequestNotice.message}</span>
+                <button
+                  type="button"
+                  onClick={() => setAccessRequestNotice(null)}
+                  className="text-[11px] opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded cursor-pointer"
+                  aria-label="Dismiss access request notice"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
             {/* TAB: EMPLOYER REQUESTS */}
             {requestTab === "employer" && (
               <div className="overflow-x-auto">
@@ -552,30 +740,7 @@ export default function AdminDashboard() {
                               )}
                             </td>
                             <td className="py-2.5 px-2 text-right">
-                              {req.status === "PENDING" ? (
-                                <div className="flex flex-wrap items-center justify-end gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={isProcessingRequest}
-                                    onClick={() => handleApproveAccessRequest(req._id, req.officialEmail)}
-                                    className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
-                                  >
-                                    Approve &amp; Invite
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isProcessingRequest}
-                                    onClick={() => handleRejectAccessRequest(req._id, req.officialEmail)}
-                                    className="px-2 py-1 rounded text-[10px] font-semibold bg-[var(--wl-surface-alt)] hover:bg-rose-500/15 hover:text-rose-500 text-[var(--wl-text-secondary)] border border-[var(--wl-border)] cursor-pointer transition"
-                                  >
-                                    Reject
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
-                                  {req.reviewedBy?.name ? `Reviewed by ${req.reviewedBy.name}` : "Processed"}
-                                </span>
-                              )}
+                              {renderAccessRequestActions(req, req.officialEmail)}
                             </td>
                           </tr>
                         ))}
@@ -660,30 +825,7 @@ export default function AdminDashboard() {
                               )}
                             </td>
                             <td className="py-2.5 px-2 text-right">
-                              {req.status === "PENDING" ? (
-                                <div className="flex flex-wrap items-center justify-end gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={isProcessingRequest}
-                                    onClick={() => handleApproveAccessRequest(req._id, req.institutionalEmail)}
-                                    className="px-2 py-1 rounded text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer transition shadow-sm"
-                                  >
-                                    Approve &amp; Invite
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isProcessingRequest}
-                                    onClick={() => handleRejectAccessRequest(req._id, req.institutionalEmail)}
-                                    className="px-2 py-1 rounded text-[10px] font-semibold bg-[var(--wl-surface-alt)] hover:bg-rose-500/15 hover:text-rose-500 text-[var(--wl-text-secondary)] border border-[var(--wl-border)] cursor-pointer transition"
-                                  >
-                                    Reject
-                                  </button>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-[var(--wl-text-subtle)] font-mono break-words">
-                                  {req.reviewedBy?.name ? `Reviewed by ${req.reviewedBy.name}` : "Processed"}
-                                </span>
-                              )}
+                              {renderAccessRequestActions(req, req.institutionalEmail)}
                             </td>
                           </tr>
                         ))}

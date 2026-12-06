@@ -18,7 +18,7 @@ const authRoutes = require("../routes/authRoutes");
 const accessRequestRoutes = require("../routes/accessRequestRoutes");
 const adminRoutes = require("../routes/adminRoutes");
 const { generateToken } = require("../utils/jwt");
-const { clearEmailHistoryForTesting } = require("../services/emailService");
+const { clearEmailHistoryForTesting, getLastSentInvitationForTesting } = require("../services/emailService");
 const { resetOtpRateLimits } = require("../middleware/otpRateLimiter");
 
 const app = express();
@@ -370,7 +370,11 @@ async function runTestSuite() {
     });
     assert.strictEqual(approveRes.status, 200, "Approval should return 200 OK");
     assert.strictEqual(approveRes.body.status, "APPROVED");
-    assert(approveRes.body.invitationUrl, "Should return invitation URL");
+    assert.strictEqual(approveRes.body.invitationUrl, undefined, "Approval response must not expose raw invitation URL");
+    assert.strictEqual(approveRes.body.rawToken, undefined, "Approval response must not expose raw token");
+    assert(approveRes.body.invitationId, "Should return invitation ID");
+    const sentEmployerInvite = getLastSentInvitationForTesting("techcorp@example.com");
+    assert(sentEmployerInvite && sentEmployerInvite.invitationUrl, "Should dispatch invitation URL via email service");
     console.log("✓ Admin approved employer request and generated activation invitation");
 
     // -------------------------------------------------------------------------
@@ -439,8 +443,10 @@ async function runTestSuite() {
     // TEST 16: Invitation tokens cannot be reused
     // -------------------------------------------------------------------------
     console.log("\n[TEST 16] Invitation tokens cannot be reused");
-    // Extract raw token from the approved employer request in Test 12
-    const parsedUrl = new URL(approveRes.body.invitationUrl);
+    // Extract raw token from the email service history (never exposed in API response)
+    const empInviteForActivation = getLastSentInvitationForTesting("techcorp@example.com");
+    assert(empInviteForActivation && empInviteForActivation.invitationUrl, "Email service should have dispatched invitation URL");
+    const parsedUrl = new URL(empInviteForActivation.invitationUrl);
     const validRawToken = parsedUrl.searchParams.get("token");
 
     // First activation succeeds
@@ -479,7 +485,10 @@ async function runTestSuite() {
     const staff2Approve = await request("PATCH", `/api/admin/access-requests/${staff2Id}/approve`, {}, {
         Authorization: `Bearer ${adminToken}`
     });
-    const staff2Token = new URL(staff2Approve.body.invitationUrl).searchParams.get("token");
+    assert.strictEqual(staff2Approve.body.invitationUrl, undefined, "Approval response must not expose raw invitation URL");
+    const staff2Invite = getLastSentInvitationForTesting("staff-activated-ananya@university.edu");
+    assert(staff2Invite && staff2Invite.invitationUrl, "Staff invitation URL should be dispatched via email service");
+    const staff2Token = new URL(staff2Invite.invitationUrl).searchParams.get("token");
 
     // Activate attempting to tamper role (passing role: 'ADMIN' in body)
     const tamperRoleActivate = await request("POST", "/api/auth/activate-account", {

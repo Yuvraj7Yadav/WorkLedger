@@ -737,7 +737,7 @@ export default function Signup() {
                 </div>
                 <h3 className="font-bold text-sm text-emerald-300">Access Request Received</h3>
                 <p className="text-xs text-[var(--wl-text-secondary)] leading-relaxed max-w-sm mx-auto">
-                  Thank you for applying to join the WorkLedger Employer Network. Your application has been logged for administrative verification.
+                  Your request has been submitted. No OTP is sent at this stage. After Admin approval, you will receive an account activation link by email.
                 </p>
                 <div className="pt-2">
                   <Link
@@ -865,7 +865,7 @@ export default function Signup() {
                 </div>
                 <h3 className="font-bold text-sm text-emerald-300">Staff Access Request Submitted</h3>
                 <p className="text-xs text-[var(--wl-text-secondary)] leading-relaxed max-w-sm mx-auto">
-                  Your supervisor credentials request has been forwarded to the institutional administrator for department authorization.
+                  Your request has been submitted. No OTP is sent at this stage. After Admin approval, you will receive an account activation link by email.
                 </p>
                 <div className="pt-2">
                   <Link
