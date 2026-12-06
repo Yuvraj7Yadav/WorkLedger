@@ -4,6 +4,7 @@ const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
 const BREVO_ACCOUNT_URL = "https://api.brevo.com/v3/account";
 const BREVO_DEFAULT_FROM = "WorkLedger Verification <yuvrajyadav85760@gmail.com>";
 const BREVO_API_TIMEOUT_MS = 15000;
+const GMAIL_RELAY_TIMEOUT_MS = 15000;
 
 // In-memory test store for automated testing and auditing
 const sentEmailHistory = [];
@@ -32,6 +33,14 @@ function parseSenderIdentity(fromHeader) {
  * Parses and returns email delivery configuration from environment variables
  */
 function getEmailDeliveryConfig() {
+    const gmailRelayUrlRaw = process.env.GMAIL_RELAY_URL ? process.env.GMAIL_RELAY_URL.trim() : "";
+    const gmailRelaySecretRaw = process.env.GMAIL_RELAY_SECRET ? process.env.GMAIL_RELAY_SECRET.trim() : "";
+    const isGmailRelayConfigured = Boolean(
+        gmailRelayUrlRaw &&
+        /^https:\/\/script\.google\.com\/macros\/s\/[^/\s]+\/exec$/i.test(gmailRelayUrlRaw) &&
+        gmailRelaySecretRaw
+    );
+
     const brevoApiKeyRaw = process.env.BREVO_API_KEY ? process.env.BREVO_API_KEY.trim() : "";
     const isBrevoApiConfigured = !!(brevoApiKeyRaw && !brevoApiKeyRaw.startsWith("your_"));
 
@@ -41,18 +50,27 @@ function getEmailDeliveryConfig() {
     const pass = process.env.SMTP_PASS ? process.env.SMTP_PASS.trim() : "";
     const secure = process.env.SMTP_SECURE === "true" || port === 465;
     const isSmtpConfigured = !!(user && pass && user !== "your_sender_account@gmail.com" && pass !== "your_16_char_google_app_password");
-    const isConfigured = isBrevoApiConfigured || isSmtpConfigured;
+    const isConfigured = isGmailRelayConfigured || isBrevoApiConfigured || isSmtpConfigured;
 
-    const defaultFrom = isBrevoApiConfigured
-        ? BREVO_DEFAULT_FROM
-        : (user ? `WorkLedger Verification <${user}>` : "WorkLedger Verification <noreply@workledger.io>");
+    const defaultFrom = isGmailRelayConfigured
+        ? (user ? `WorkLedger Verification <${user}>` : BREVO_DEFAULT_FROM)
+        : (isBrevoApiConfigured
+            ? BREVO_DEFAULT_FROM
+            : (user ? `WorkLedger Verification <${user}>` : "WorkLedger Verification <noreply@workledger.io>"));
     const from = process.env.EMAIL_FROM ? process.env.EMAIL_FROM.trim() : defaultFrom;
+
+    const transportMode = isGmailRelayConfigured
+        ? "gmail_relay"
+        : (isBrevoApiConfigured ? "brevo_api" : (isSmtpConfigured ? "smtp" : "none"));
 
     return {
         isConfigured,
+        isGmailRelayConfigured,
         isBrevoApiConfigured,
         isSmtpConfigured,
-        transportMode: isBrevoApiConfigured ? "brevo_api" : (isSmtpConfigured ? "smtp" : "none"),
+        transportMode,
+        gmailRelayUrl: gmailRelayUrlRaw,
+        gmailRelaySecret: gmailRelaySecretRaw,
         host,
         port,
         secure,
@@ -216,10 +234,130 @@ async function sendViaBrevoApi({ to, subject, text, html, from }) {
 }
 
 /**
- * Dispatches an email via Brevo HTTPS API (when BREVO_API_KEY is configured)
- * or falls back to Nodemailer SMTP when configured.
+ * Posts a JSON payload to the Google Apps Script HTTPS Web App relay and normalizes the response.
+ */
+async function postJsonToGmailRelay({ relayUrl, payload, timeoutMs }) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(relayUrl, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal
+        });
+
+        let responseBody = null;
+        if (typeof response.text === "function") {
+            const rawText = await response.text().catch(() => "");
+            if (rawText) {
+                try {
+                    responseBody = JSON.parse(rawText);
+                } catch {
+                    responseBody = null;
+                }
+            }
+        } else if (typeof response.json === "function") {
+            responseBody = await response.json().catch(() => null);
+        }
+
+        if (!response.ok || !responseBody || responseBody.ok !== true) {
+            const safeReason = responseBody && (responseBody.error || responseBody.message)
+                ? String(responseBody.error || responseBody.message).slice(0, 180)
+                : `HTTP ${response.status || "INVALID_RESPONSE"}`;
+            const isAuthError = response.status === 401 || response.status === 403 || /unauthorized|forbidden|secret/i.test(safeReason);
+            return {
+                ok: false,
+                status: isAuthError ? "GMAIL_RELAY_AUTHENTICATION_FAILED" : "GMAIL_RELAY_ERROR",
+                error: safeReason
+            };
+        }
+
+        return { ok: true, responseBody };
+    } catch (err) {
+        const isTimeout = err && err.name === "AbortError";
+        const errMsg = isTimeout
+            ? `Gmail Relay request timed out after ${timeoutMs}ms`
+            : (err && err.message ? err.message : "Gmail Relay connection error");
+        return {
+            ok: false,
+            status: isTimeout ? "GMAIL_RELAY_TIMEOUT" : "GMAIL_RELAY_CONNECTION_FAILED",
+            error: errMsg
+        };
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+/**
+ * Sends an email via a Google Apps Script HTTPS Web App relay (port 443).
+ * Never logs relay URLs, secrets, OTPs, or email body contents.
+ */
+async function sendViaGmailRelay({ to, subject, text, html, from, config }) {
+    const relayUrl = config?.gmailRelayUrl;
+    const relaySecret = config?.gmailRelaySecret;
+    const normalizedTo = String(to || "").toLowerCase().trim();
+    const sender = parseSenderIdentity(from);
+
+    if (!relayUrl || !relaySecret) {
+        return {
+            success: false,
+            status: "SMTP_CONFIGURATION_MISSING",
+            message: "Email service is not configured. Please contact the administrator.",
+            recipient: to,
+            isRealEmail: false
+        };
+    }
+
+    const res = await postJsonToGmailRelay({
+        relayUrl,
+        timeoutMs: GMAIL_RELAY_TIMEOUT_MS,
+        payload: {
+            secret: relaySecret,
+            action: "send",
+            to: normalizedTo,
+            subject,
+            text: text || "",
+            html: html || "",
+            senderName: sender.name || "WorkLedger Verification"
+        }
+    });
+
+    if (!res.ok) {
+        console.error(`[GMAIL RELAY ERROR] ${res.error}`);
+        return {
+            success: false,
+            status: res.status,
+            message: "We could not send your verification email. Please try again later.",
+            error: res.error,
+            recipient: to,
+            isRealEmail: false
+        };
+    }
+
+    return {
+        success: true,
+        status: "REAL_GMAIL_RELAY_EMAIL_SENT",
+        messageId: res.responseBody.messageId || `gmail-relay-${Date.now()}`,
+        recipient: to,
+        accepted: [normalizedTo],
+        response: "200 Gmail Relay accepted",
+        isRealEmail: true
+    };
+}
+
+/**
+ * Dispatches an email via Google Apps Script HTTPS Gmail Relay (when GMAIL_RELAY_URL is configured),
+ * Brevo HTTPS API (when BREVO_API_KEY is configured), or Nodemailer SMTP fallback.
  */
 async function dispatchRealEmail({ to, subject, text, html, config }) {
+    if (config.isGmailRelayConfigured) {
+        return sendViaGmailRelay({ to, subject, text, html, from: config.from, config });
+    }
+
     if (config.isBrevoApiConfigured) {
         return sendViaBrevoApi({ to, subject, text, html, from: config.from });
     }
@@ -275,6 +413,31 @@ async function dispatchRealEmail({ to, subject, text, html, config }) {
  */
 async function verifySmtpConnection() {
     const config = getEmailDeliveryConfig();
+
+    if (config.isGmailRelayConfigured) {
+        const res = await postJsonToGmailRelay({
+            relayUrl: config.gmailRelayUrl,
+            timeoutMs: 10000,
+            payload: {
+                secret: config.gmailRelaySecret,
+                action: "ping"
+            }
+        });
+        if (!res.ok) {
+            return {
+                isConnected: false,
+                status: res.status,
+                error: `Gmail Relay verification failed: ${res.error}`
+            };
+        }
+        return {
+            isConnected: true,
+            status: "REAL_GMAIL_RELAY_AUTHENTICATED",
+            provider: "gmail_relay",
+            host: "script.google.com",
+            port: 443
+        };
+    }
 
     if (config.isBrevoApiConfigured) {
         const apiKey = process.env.BREVO_API_KEY.trim();

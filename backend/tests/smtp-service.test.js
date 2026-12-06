@@ -21,6 +21,8 @@ async function runSmtpTests() {
     const savedEnv = {
         NODE_ENV: process.env.NODE_ENV,
         BREVO_API_KEY: process.env.BREVO_API_KEY,
+        GMAIL_RELAY_URL: process.env.GMAIL_RELAY_URL,
+        GMAIL_RELAY_SECRET: process.env.GMAIL_RELAY_SECRET,
         SMTP_HOST: process.env.SMTP_HOST,
         SMTP_PORT: process.env.SMTP_PORT,
         SMTP_SECURE: process.env.SMTP_SECURE,
@@ -36,6 +38,8 @@ async function runSmtpTests() {
         clearEmailHistoryForTesting();
         resetTransporterCache();
         delete process.env.BREVO_API_KEY;
+        delete process.env.GMAIL_RELAY_URL;
+        delete process.env.GMAIL_RELAY_SECRET;
 
         // 1. Check configuration parser
         console.log("\n[TEST 1] Configuration parser behavior");
@@ -274,8 +278,67 @@ async function runSmtpTests() {
         assert.strictEqual(smtpSent.length, 3);
         console.log("✓ Missing BREVO_API_KEY fell back to Nodemailer SMTP cleanly across all 3 functions");
 
+        // 9. Google Apps Script HTTPS Gmail Relay (Port 443) takes precedence when configured
+        console.log("\n[TEST 9] HTTPS Gmail Relay (Port 443) delivery, verification, and error handling");
+        process.env.NODE_ENV = "production";
+        process.env.GMAIL_RELAY_URL = "https://script.google.com/macros/s/AKfycbTestRelayId123/exec";
+        process.env.GMAIL_RELAY_SECRET = "mock-relay-secret-999";
+        process.env.BREVO_API_KEY = "mock-brevo-key-under-review";
+
+        const relayConfig = getEmailDeliveryConfig();
+        assert.strictEqual(relayConfig.isConfigured, true);
+        assert.strictEqual(relayConfig.isGmailRelayConfigured, true);
+        assert.strictEqual(relayConfig.transportMode, "gmail_relay");
+
+        const relayPayloads = [];
+        global.fetch = async (url, options) => {
+            const body = JSON.parse(options.body);
+            relayPayloads.push({ url, body });
+            return {
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ ok: true, messageId: `relay-msg-${relayPayloads.length}` })
+            };
+        };
+
+        const relayPing = await verifySmtpConnection();
+        assert.strictEqual(relayPing.isConnected, true);
+        assert.strictEqual(relayPing.status, "REAL_GMAIL_RELAY_AUTHENTICATED");
+        assert.strictEqual(relayPing.port, 443);
+
+        const relayOtp = await sendOtpEmail({
+            to: "nikhil.test@example.edu",
+            otp: "192837",
+            studentName: "Nikhil Yadav"
+        });
+        assert.strictEqual(relayOtp.success, true);
+        assert.strictEqual(relayOtp.status, "REAL_GMAIL_RELAY_EMAIL_SENT");
+        assert.strictEqual(relayOtp.isRealEmail, true);
+        assert.strictEqual(relayPayloads[1].body.action, "send");
+        assert.strictEqual(relayPayloads[1].body.secret, "mock-relay-secret-999");
+
+        // Reject invalid secret / unauthorized response
+        global.fetch = async () => ({
+            ok: false,
+            status: 401,
+            text: async () => JSON.stringify({ ok: false, error: "Unauthorized secret" })
+        });
+        const relayAuthFail = await sendOtpEmail({ to: "a@example.edu", otp: "111222", studentName: "User A" });
+        assert.strictEqual(relayAuthFail.success, false);
+        assert.strictEqual(relayAuthFail.status, "GMAIL_RELAY_AUTHENTICATION_FAILED");
+        assert.strictEqual(relayAuthFail.isRealEmail, false);
+
+        // Network failure
+        global.fetch = async () => { throw new Error("ENOTFOUND script.google.com"); };
+        const relayNetFail = await sendOtpEmail({ to: "b@example.edu", otp: "222333", studentName: "User B" });
+        assert.strictEqual(relayNetFail.success, false);
+        assert.strictEqual(relayNetFail.status, "GMAIL_RELAY_CONNECTION_FAILED");
+        assert.strictEqual(relayNetFail.isRealEmail, false);
+
+        console.log("✓ HTTPS Gmail Relay delivery, ping check, and failure handling verified cleanly");
+
         console.log("\n================================================================================");
-        console.log("   ALL BREVO API & SMTP EMAIL SERVICE TESTS PASSED CLEANLY!");
+        console.log("   ALL BREVO API, GMAIL RELAY & SMTP EMAIL SERVICE TESTS PASSED CLEANLY!");
         console.log("================================================================================\n");
     } finally {
         global.fetch = originalFetch;
