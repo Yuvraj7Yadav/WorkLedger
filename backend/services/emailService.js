@@ -1,26 +1,58 @@
 const nodemailer = require("nodemailer");
 
+const BREVO_API_URL = "https://api.brevo.com/v3/smtp/email";
+const BREVO_ACCOUNT_URL = "https://api.brevo.com/v3/account";
+const BREVO_DEFAULT_FROM = "WorkLedger Verification <yuvrajyadav85760@gmail.com>";
+const BREVO_API_TIMEOUT_MS = 15000;
+
 // In-memory test store for automated testing and auditing
 const sentEmailHistory = [];
 
 let cachedTransporter = null;
 
 /**
- * Parses and returns SMTP configuration from environment variables
+ * Parses a formatted sender string ("Display Name <email@domain>" or "email@domain")
+ * into Brevo-compatible { name, email } fields.
+ */
+function parseSenderIdentity(fromHeader) {
+    const raw = String(fromHeader || BREVO_DEFAULT_FROM).trim();
+    const angleMatch = raw.match(/^(.*)<([^<>]+)>$/);
+    if (angleMatch) {
+        const name = angleMatch[1].trim().replace(/^["']|["']$/g, "").trim();
+        const email = angleMatch[2].trim().toLowerCase();
+        return { name: name || "WorkLedger Verification", email };
+    }
+    return {
+        name: "WorkLedger Verification",
+        email: raw.replace(/^["']|["']$/g, "").trim().toLowerCase()
+    };
+}
+
+/**
+ * Parses and returns email delivery configuration from environment variables
  */
 function getEmailDeliveryConfig() {
+    const brevoApiKeyRaw = process.env.BREVO_API_KEY ? process.env.BREVO_API_KEY.trim() : "";
+    const isBrevoApiConfigured = !!(brevoApiKeyRaw && !brevoApiKeyRaw.startsWith("your_"));
+
     const host = process.env.SMTP_HOST || "smtp.gmail.com";
     const port = parseInt(process.env.SMTP_PORT || "587", 10);
     const user = process.env.SMTP_USER ? process.env.SMTP_USER.trim() : "";
     const pass = process.env.SMTP_PASS ? process.env.SMTP_PASS.trim() : "";
     const secure = process.env.SMTP_SECURE === "true" || port === 465;
-    const isConfigured = !!(user && pass && user !== "your_sender_account@gmail.com" && pass !== "your_16_char_google_app_password");
+    const isSmtpConfigured = !!(user && pass && user !== "your_sender_account@gmail.com" && pass !== "your_16_char_google_app_password");
+    const isConfigured = isBrevoApiConfigured || isSmtpConfigured;
 
-    const defaultFrom = user ? `WorkLedger Verification <${user}>` : "WorkLedger Verification <noreply@workledger.io>";
-    const from = process.env.EMAIL_FROM || defaultFrom;
+    const defaultFrom = isBrevoApiConfigured
+        ? BREVO_DEFAULT_FROM
+        : (user ? `WorkLedger Verification <${user}>` : "WorkLedger Verification <noreply@workledger.io>");
+    const from = process.env.EMAIL_FROM ? process.env.EMAIL_FROM.trim() : defaultFrom;
 
     return {
         isConfigured,
+        isBrevoApiConfigured,
+        isSmtpConfigured,
+        transportMode: isBrevoApiConfigured ? "brevo_api" : (isSmtpConfigured ? "smtp" : "none"),
         host,
         port,
         secure,
@@ -36,7 +68,7 @@ function getEmailDeliveryConfig() {
 function getOrCreateSmtpTransporter() {
     const config = getEmailDeliveryConfig();
 
-    if (!config.isConfigured) {
+    if (!config.isSmtpConfigured) {
         return null;
     }
 
@@ -66,17 +98,230 @@ function resetTransporterCache() {
 }
 
 /**
- * Verifies SMTP connectivity and authentication with the mail server
+ * Sends an email via Brevo's HTTPS Transactional Email API (port 443).
+ * Never logs API keys, OTPs, passwords, or email body contents.
+ */
+async function sendViaBrevoApi({ to, subject, text, html, from }) {
+    const apiKey = process.env.BREVO_API_KEY ? process.env.BREVO_API_KEY.trim() : "";
+    const normalizedTo = String(to || "").toLowerCase().trim();
+    const sender = parseSenderIdentity(from);
+
+    if (!apiKey) {
+        return {
+            success: false,
+            status: "SMTP_CONFIGURATION_MISSING",
+            message: "Email service is not configured. Please contact the administrator.",
+            recipient: to,
+            isRealEmail: false
+        };
+    }
+
+    if (!sender.email) {
+        return {
+            success: false,
+            status: "BREVO_API_ERROR",
+            message: "Sender email address is not configured.",
+            error: "Sender email address is missing.",
+            recipient: to,
+            isRealEmail: false
+        };
+    }
+
+    const payload = {
+        sender: sender.name ? { name: sender.name, email: sender.email } : { email: sender.email },
+        to: [{ email: normalizedTo }],
+        subject
+    };
+    if (html) payload.htmlContent = html;
+    if (text) payload.textContent = text;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), BREVO_API_TIMEOUT_MS);
+
+    try {
+        const response = await fetch(BREVO_API_URL, {
+            method: "POST",
+            headers: {
+                "api-key": apiKey,
+                "Content-Type": "application/json",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal
+        });
+
+        let responseBody = null;
+        const contentType = response.headers && typeof response.headers.get === "function"
+            ? response.headers.get("content-type") || ""
+            : "";
+        if (contentType.includes("application/json")) {
+            responseBody = await response.json().catch(() => null);
+        } else {
+            const rawText = await response.text().catch(() => "");
+            if (rawText) {
+                try {
+                    responseBody = JSON.parse(rawText);
+                } catch {
+                    responseBody = { message: rawText.slice(0, 200) };
+                }
+            }
+        }
+
+        if (!response.ok) {
+            const safeProviderDetail = responseBody && (responseBody.message || responseBody.code)
+                ? `${responseBody.code ? `${responseBody.code}: ` : ""}${responseBody.message || ""}`.trim()
+                : `HTTP ${response.status}`;
+            const isAuthError = response.status === 401 || response.status === 403;
+
+            console.error(`[BREVO API ERROR] Delivery failed with HTTP ${response.status}: ${safeProviderDetail}`);
+
+            return {
+                success: false,
+                status: isAuthError ? "BREVO_API_AUTHENTICATION_FAILED" : "BREVO_API_ERROR",
+                message: "We could not send your verification email. Please try again later.",
+                error: safeProviderDetail,
+                recipient: to,
+                isRealEmail: false
+            };
+        }
+
+        return {
+            success: true,
+            status: "REAL_BREVO_API_EMAIL_SENT",
+            messageId: responseBody && responseBody.messageId ? responseBody.messageId : null,
+            recipient: to,
+            accepted: [normalizedTo],
+            response: "201 Brevo API accepted",
+            isRealEmail: true
+        };
+    } catch (err) {
+        const isTimeout = err && err.name === "AbortError";
+        const errMsg = isTimeout
+            ? `Brevo API request timed out after ${BREVO_API_TIMEOUT_MS}ms`
+            : (err && err.message ? err.message : "Brevo API connection error");
+
+        console.error(`[BREVO API ERROR] ${errMsg}`);
+
+        return {
+            success: false,
+            status: isTimeout ? "BREVO_API_TIMEOUT" : "BREVO_API_CONNECTION_FAILED",
+            message: "We could not send your verification email. Please try again later.",
+            error: errMsg,
+            recipient: to,
+            isRealEmail: false
+        };
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+/**
+ * Dispatches an email via Brevo HTTPS API (when BREVO_API_KEY is configured)
+ * or falls back to Nodemailer SMTP when configured.
+ */
+async function dispatchRealEmail({ to, subject, text, html, config }) {
+    if (config.isBrevoApiConfigured) {
+        return sendViaBrevoApi({ to, subject, text, html, from: config.from });
+    }
+
+    if (config.isSmtpConfigured) {
+        try {
+            const transporter = getOrCreateSmtpTransporter();
+            const info = await transporter.sendMail({
+                from: config.from,
+                to: String(to || "").toLowerCase().trim(),
+                subject,
+                text,
+                ...(html ? { html } : {})
+            });
+            return {
+                success: true,
+                status: "REAL_SMTP_EMAIL_SENT",
+                messageId: info.messageId,
+                recipient: to,
+                accepted: info.accepted,
+                response: info.response,
+                isRealEmail: true
+            };
+        } catch (err) {
+            console.error("[SMTP ERROR] Failed to deliver real email:", err.message);
+
+            const isAuthError = err.code === "EAUTH" || (err.message && (err.message.includes("Invalid login") || err.message.includes("Username and Password not accepted")));
+            return {
+                success: false,
+                status: isAuthError ? "SMTP_AUTHENTICATION_FAILED" : "SMTP_CONNECTION_FAILED",
+                message: isAuthError
+                    ? "SMTP authentication failed. Please verify your SMTP credentials."
+                    : "We could not send your verification email. Please try again later.",
+                error: err.message,
+                recipient: to,
+                isRealEmail: false
+            };
+        }
+    }
+
+    return {
+        success: false,
+        status: "SMTP_CONFIGURATION_MISSING",
+        message: "Email service is not configured. Please contact the administrator.",
+        recipient: to,
+        isRealEmail: false
+    };
+}
+
+/**
+ * Verifies transactional email connectivity (Brevo HTTPS API or SMTP)
  * @returns {Promise<{ isConnected: boolean, status: string, error?: string, host?: string, user?: string }>}
  */
 async function verifySmtpConnection() {
     const config = getEmailDeliveryConfig();
 
-    if (!config.isConfigured) {
+    if (config.isBrevoApiConfigured) {
+        const apiKey = process.env.BREVO_API_KEY.trim();
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+        try {
+            const response = await fetch(BREVO_ACCOUNT_URL, {
+                method: "GET",
+                headers: {
+                    "api-key": apiKey,
+                    "Accept": "application/json"
+                },
+                signal: controller.signal
+            });
+            if (!response.ok) {
+                return {
+                    isConnected: false,
+                    status: (response.status === 401 || response.status === 403)
+                        ? "BREVO_API_AUTHENTICATION_FAILED"
+                        : "BREVO_API_ERROR",
+                    error: `Brevo API verification failed with HTTP ${response.status}.`
+                };
+            }
+            return {
+                isConnected: true,
+                status: "REAL_BREVO_API_AUTHENTICATED",
+                provider: "brevo_api",
+                host: "api.brevo.com",
+                port: 443
+            };
+        } catch (err) {
+            const isTimeout = err && err.name === "AbortError";
+            return {
+                isConnected: false,
+                status: isTimeout ? "BREVO_API_TIMEOUT" : "BREVO_API_CONNECTION_FAILED",
+                error: isTimeout ? "Brevo API verification timed out." : `Brevo API connection failed: ${err.message}`
+            };
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }
+
+    if (!config.isSmtpConfigured) {
         return {
             isConnected: false,
             status: "SMTP_CONFIGURATION_MISSING",
-            error: "SMTP credentials are not configured in backend/.env (SMTP_USER and SMTP_PASS are required)."
+            error: "Email credentials are not configured (BREVO_API_KEY or SMTP_USER/SMTP_PASS are required)."
         };
     }
 
@@ -99,7 +344,7 @@ async function verifySmtpConnection() {
             isConnected: false,
             status: isAuthError ? "SMTP_AUTHENTICATION_FAILED" : (isConnError ? "SMTP_CONNECTION_FAILED" : "SMTP_FAILURE"),
             error: isAuthError
-                ? "SMTP authentication failed: Invalid login credentials or Google App Password."
+                ? "SMTP authentication failed: Invalid login credentials."
                 : `SMTP connection failed: ${err.message}`
         };
     }
@@ -316,54 +561,31 @@ async function sendOtpEmail({ to, otp, studentName }) {
 
     const config = getEmailDeliveryConfig();
 
-    // Case 1: Real SMTP configured
+    // Case 1: Real email transport configured (Brevo HTTPS API or SMTP)
     if (config.isConfigured) {
-        try {
-            const transporter = getOrCreateSmtpTransporter();
-            const mailOptions = buildMailOptions({ to, otp, studentName, from: config.from });
+        const mailOptions = buildMailOptions({ to, otp, studentName, from: config.from });
+        const result = await dispatchRealEmail({
+            to: mailOptions.to,
+            subject: mailOptions.subject,
+            text: mailOptions.text,
+            html: mailOptions.html,
+            config
+        });
 
-            const info = await transporter.sendMail(mailOptions);
-
+        if (result.success) {
             sentEmailHistory.push({
-                to: to.toLowerCase().trim(),
+                to: mailOptions.to,
                 otp,
                 sentAt: new Date(),
-                messageId: info.messageId,
-                status: "REAL_SMTP_EMAIL_SENT"
+                messageId: result.messageId,
+                status: result.status
             });
-
-            return {
-                success: true,
-                status: "REAL_SMTP_EMAIL_SENT",
-                messageId: info.messageId,
-                recipient: to,
-                accepted: info.accepted,
-                response: info.response,
-                isRealEmail: true
-            };
-        } catch (err) {
-            console.error("[SMTP ERROR] Failed to deliver real email:", err.message);
-
-            const isAuthError = err.code === "EAUTH" || (err.message && (err.message.includes("Invalid login") || err.message.includes("Username and Password not accepted")));
-            const isConnError = ["ESOCKET", "ECONNECTION", "ETIMEDOUT", "ENOTFOUND"].includes(err.code);
-
-            let status = "SMTP_CONNECTION_FAILED";
-            if (isAuthError) status = "SMTP_AUTHENTICATION_FAILED";
-
-            return {
-                success: false,
-                status,
-                message: isAuthError
-                    ? "SMTP authentication failed. Please verify your Google App Password in backend/.env."
-                    : "We could not send your verification email. Please try again later.",
-                error: err.message,
-                recipient: to,
-                isRealEmail: false
-            };
         }
+
+        return result;
     }
 
-    // Case 2: SMTP credentials missing, but development simulation explicitly enabled (e.g. for offline test suite)
+    // Case 2: Email transport credentials missing, but development simulation explicitly enabled (e.g. for offline test suite)
     if (process.env.ALLOW_DEV_EMAIL_SIMULATION === "true") {
         const fallbackTransporter = nodemailer.createTransport({ jsonTransport: true });
         const mailOptions = buildMailOptions({ to, otp, studentName, from: config.from });
@@ -387,7 +609,7 @@ async function sendOtpEmail({ to, otp, studentName }) {
         };
     }
 
-    // Case 3: SMTP credentials missing and real delivery expected
+    // Case 3: Credentials missing and real delivery expected
     return {
         success: false,
         status: "SMTP_CONFIGURATION_MISSING",
@@ -504,34 +726,32 @@ Verified Work. Earned Credit.
     const isDevEnv = process.env.NODE_ENV !== "production";
 
     if (config.isConfigured) {
-        try {
-            const transporter = getOrCreateSmtpTransporter();
-            const info = await transporter.sendMail({
-                from: config.from,
-                to,
-                subject,
-                text: textContent,
-                html: htmlContent
-            });
+        const result = await dispatchRealEmail({
+            to,
+            subject,
+            text: textContent,
+            html: htmlContent,
+            config
+        });
 
+        if (result.success) {
             return {
                 success: true,
-                status: "REAL_SMTP_EMAIL_SENT",
-                messageId: info.messageId,
+                status: result.status,
+                messageId: result.messageId,
                 recipient: to,
                 isRealEmail: true
             };
-        } catch (smtpErr) {
-            console.error("[SMTP INVITATION DISPATCH FAILED]:", smtpErr.message);
-            if (!isDevEnv && !isTestEnv) {
-                return {
-                    success: false,
-                    status: "SMTP_DISPATCH_ERROR",
-                    error: smtpErr.message,
-                    recipient: to,
-                    isRealEmail: false
-                };
-            }
+        }
+
+        if (config.isBrevoApiConfigured || (!isDevEnv && !isTestEnv)) {
+            return {
+                success: false,
+                status: config.isBrevoApiConfigured ? result.status : "SMTP_DISPATCH_ERROR",
+                error: result.error,
+                recipient: to,
+                isRealEmail: false
+            };
         }
     }
 
@@ -605,23 +825,31 @@ WorkLedger Institutional Administration
     const isDevEnv = process.env.NODE_ENV !== "production";
 
     if (config.isConfigured) {
-        try {
-            const transporter = getOrCreateSmtpTransporter();
-            const info = await transporter.sendMail({
-                from: config.from,
-                to,
-                subject,
-                text: textContent
-            });
+        const result = await dispatchRealEmail({
+            to,
+            subject,
+            text: textContent,
+            config
+        });
+
+        if (result.success) {
             return {
                 success: true,
-                status: "REAL_SMTP_EMAIL_SENT",
-                messageId: info.messageId,
+                status: result.status,
+                messageId: result.messageId,
                 recipient: to,
                 isRealEmail: true
             };
-        } catch (err) {
-            console.error("[SMTP REJECTION NOTICE FAILED]:", err.message);
+        }
+
+        if (config.isBrevoApiConfigured || (!isDevEnv && !isTestEnv)) {
+            return {
+                success: false,
+                status: result.status,
+                error: result.error,
+                recipient: to,
+                isRealEmail: false
+            };
         }
     }
 
